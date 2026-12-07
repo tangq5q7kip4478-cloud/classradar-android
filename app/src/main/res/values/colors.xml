@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#2563EB</color>
+    <color name="bg">#F1F5F9</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#0F172A</color>
+    <color name="muted">#64748B</color>
+    <color name="border">#E2E8F0</color>
+    <color name="red">#DC2626</color>
+    <color name="red_soft">#FEF2F2</color>
+    <color name="green">#059669</color>
+    <color name="amber">#D97706</color>
+    <color name="amber_soft">#FEF3C7</color>
+    <color name="ic_launcher_bg">#1D4ED8</color>
+</resources>

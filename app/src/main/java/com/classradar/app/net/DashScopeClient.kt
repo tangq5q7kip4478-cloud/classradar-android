@@ -1,0 +1,159 @@
+package com.classradar.app.net
+
+import android.util.Base64
+import com.classradar.app.core.CoreLogic
+import com.classradar.app.core.CoreLogic.AppConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+object DashScopeClient {
+
+    fun extractAssistantText(responseJson: JSONObject): String {
+        val choices = responseJson.optJSONArray("choices") ?: return ""
+        if (choices.length() == 0) return ""
+        val message = choices.optJSONObject(0)?.optJSONObject("message") ?: return ""
+        val content = message.opt("content") ?: return ""
+        if (content is String) {
+            return content.trim()
+        }
+        if (content is JSONArray) {
+            val sb = StringBuilder()
+            for (i in 0 until content.length()) {
+                val item = content.opt(i)
+                if (item is String) sb.append(item)
+                else if (item is JSONObject) sb.append(item.optString("text", ""))
+            }
+            return sb.toString().trim()
+        }
+        return ""
+    }
+
+    fun testConnection(config: AppConfig): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("请先填写阿里云百炼 API Key"))
+        }
+        val payload = JSONObject()
+            .put("model", config.chatModel)
+            .put("max_tokens", 16)
+            .put("temperature", 0)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", "请只回复“连接正常”四个字。")
+                )
+            )
+        return postChatCompletions(config, payload, readTimeoutMs = 20_000)
+            .map { extractAssistantText(it).ifBlank { "连接正常" } }
+    }
+
+    fun transcribeAudio(config: AppConfig, audioBytes: ByteArray, mimeType: String = "audio/wav"): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("未配置阿里云 API Key"))
+        }
+        val b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+        val dataUri = "data:$mimeType;base64,$b64"
+
+        val contentArr = JSONArray().put(
+            JSONObject()
+                .put("type", "input_audio")
+                .put("input_audio", JSONObject().put("data", dataUri))
+        )
+        val payload = JSONObject()
+            .put("model", config.asrModel)
+            .put("stream", false)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", contentArr)
+                )
+            )
+            .put(
+                "asr_options",
+                JSONObject()
+                    .put("language", "zh")
+                    .put("enable_itn", true)
+            )
+
+        return postChatCompletions(config, payload, readTimeoutMs = 45_000)
+            .map { extractAssistantText(it) }
+    }
+
+    fun summarizeClass(
+        config: AppConfig,
+        courseTitle: String,
+        transcript: String,
+        extraNotes: String
+    ): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
+        }
+        val (sys, usr) = CoreLogic.buildSummaryPrompt(courseTitle, transcript, extraNotes)
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", sys))
+            .put(JSONObject().put("role", "user").put("content", usr))
+
+        val payload = JSONObject()
+            .put("model", config.chatModel)
+            .put("temperature", 0.2)
+            .put("messages", messages)
+
+        return postChatCompletions(config, payload, readTimeoutMs = 60_000)
+            .map { extractAssistantText(it) }
+    }
+
+    private fun postChatCompletions(
+        config: AppConfig,
+        payload: JSONObject,
+        readTimeoutMs: Int
+    ): Result<JSONObject> {
+        val base = config.baseUrl.trim().trimEnd('/').ifEmpty { CoreLogic.DEFAULT_BASE_URL }
+        val endpoint = "$base/chat/completions"
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
+            }
+            conn.outputStream.use { os ->
+                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val bodyText = stream?.let {
+                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+            } ?: ""
+
+            val json = try {
+                if (bodyText.isNotBlank()) JSONObject(bodyText) else JSONObject()
+            } catch (_: Exception) {
+                JSONObject().put("raw", bodyText)
+            }
+
+            if (code !in 200..299) {
+                val errMsg = json.optJSONObject("error")?.optString("message")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: json.optString("message").takeIf { it.isNotBlank() }
+                    ?: "阿里云返回 HTTP $code"
+                return Result.failure(IllegalStateException(errMsg))
+            }
+            Result.success(json)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}
