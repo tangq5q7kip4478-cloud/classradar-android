@@ -22,6 +22,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
@@ -39,7 +40,6 @@ import com.classradar.app.core.CoreLogic.VisualAnchor
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.net.DashScopeClient
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -68,6 +68,9 @@ class ListenForegroundService : Service() {
 
     private lateinit var repo: AppRepository
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var screenThread: HandlerThread? = null
+    private var screenHandler: Handler? = null
+
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioRecord: AudioRecord? = null
     private var recordThread: Thread? = null
@@ -101,7 +104,7 @@ class ListenForegroundService : Service() {
                 screenLinked = mediaProjection != null,
                 caption = LiveState.latestCaption.value
             )
-            if (running || overlayController?.isShowing == true) {
+            if (running || overlayController?.isShowing == true || mediaProjection != null) {
                 mainHandler.postDelayed(this, 1000L)
             }
         }
@@ -112,24 +115,25 @@ class ListenForegroundService : Service() {
         repo = AppRepository(this)
         ensureChannels()
         visionExecutor = Executors.newSingleThreadExecutor()
+        screenThread = HandlerThread("ClassRadar-ScreenReader").apply { start() }
+        screenHandler = Handler(screenThread!!.looper)
         overlayController = FloatingOverlayController(
             context = this,
             onCapturePpt = { captureScreenPptAnchor() },
             onOpenCamera = { openMainForCamera() },
             onMarkKey = { markKeyMomentAnchor() },
-            onOpenHome = { openMainHome() }
+            onOpenHome = { openMainHome() },
+            onCloseOverlay = { hideOverlayAndStopIfIdle() }
         )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopScreenCapture()
                 stopListening()
-                if (overlayController?.isShowing != true) {
+                if (mediaProjection == null && overlayController?.isShowing != true) {
                     stopSelf()
                 }
-                return START_NOT_STICKY
             }
             ACTION_ATTACH_PROJECTION -> {
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -145,65 +149,88 @@ class ListenForegroundService : Service() {
             }
             ACTION_STOP_PROJECTION -> {
                 stopScreenCapture()
+                if (!running && overlayController?.isShowing != true) {
+                    stopSelf()
+                }
             }
-            ACTION_CAPTURE_SCREEN_PPT -> {
-                captureScreenPptAnchor()
-            }
-            ACTION_MARK_KEY_MOMENT -> {
-                markKeyMomentAnchor()
-            }
+            ACTION_CAPTURE_SCREEN_PPT -> captureScreenPptAnchor()
+            ACTION_MARK_KEY_MOMENT -> markKeyMomentAnchor()
             ACTION_TOGGLE_OVERLAY -> {
                 if (overlayController?.isShowing == true) {
-                    overlayController?.hide()
-                    LiveState.isOverlayActive.value = false
-                    if (!running && mediaProjection == null) stopSelf()
+                    hideOverlayAndStopIfIdle()
                 } else {
                     showOverlayInternal()
                 }
             }
-            ACTION_SHOW_OVERLAY -> {
-                showOverlayInternal()
-            }
-            ACTION_START, null -> {
+            ACTION_SHOW_OVERLAY -> showOverlayInternal()
+            ACTION_START -> {
                 if (!running) {
                     startListening()
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
-    private fun startForegroundWithTypes(includeProjection: Boolean) {
-        val notif = buildOngoingNotification(
-            if (includeProjection) "正在听课 · 屏幕 PPT 已联动" else "正在后台收音 · 静音自动跳过"
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val types = if (includeProjection) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+    private fun hideOverlayAndStopIfIdle() {
+        overlayController?.hide()
+        LiveState.isOverlayActive.value = false
+        if (!running && mediaProjection == null) {
+            stopSelf()
+        }
+    }
+
+    private fun startForegroundWithTypes(includeMic: Boolean, includeProjection: Boolean): Boolean {
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val msg = when {
+            includeMic && includeProjection -> "正在听课 · 屏幕 PPT 已联动"
+            includeProjection -> "屏幕 PPT 已联动 · 点悬浮窗抓图"
+            else -> "正在后台收音 · 静音自动跳过"
+        }
+        val notif = buildOngoingNotification(msg)
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                var types = 0
+                if (includeMic && hasMicPerm) {
+                    types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                if (includeProjection) {
+                    types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                }
+                if (types == 0) return false
+                startForeground(NOTIF_ONGOING_ID, notif, types)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val type = when {
+                    includeProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    includeMic && hasMicPerm -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    else -> return false
+                }
+                startForeground(NOTIF_ONGOING_ID, notif, type)
             } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                startForeground(NOTIF_ONGOING_ID, notif)
             }
-            startForeground(NOTIF_ONGOING_ID, notif, types)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (includeProjection) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            }
-            startForeground(NOTIF_ONGOING_ID, notif, type)
-        } else {
-            startForeground(NOTIF_ONGOING_ID, notif)
+            true
+        } catch (t: Throwable) {
+            LiveState.toastMessage.value = "前台服务启动受限：${t.message}"
+            false
         }
     }
 
     private fun startListening() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             LiveState.toastMessage.value = "缺少麦克风权限，无法开始收音"
-            stopSelf()
+            if (mediaProjection == null && overlayController?.isShowing != true) stopSelf()
             return
         }
 
-        startForegroundWithTypes(includeProjection = mediaProjection != null)
+        if (!startForegroundWithTypes(includeMic = true, includeProjection = mediaProjection != null)) {
+            return
+        }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClassRadar:ListenWakeLock").apply {
@@ -223,17 +250,17 @@ class ListenForegroundService : Service() {
     }
 
     private fun showOverlayInternal() {
-        if (!running && mediaProjection == null) {
-            // Ensure foreground anchor if user opens overlay before starting mic
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                startForegroundWithTypes(includeProjection = false)
-            }
-        }
         val ok = overlayController?.show() == true
         LiveState.isOverlayActive.value = ok
         if (ok) {
             mainHandler.removeCallbacks(tickerRunnable)
             mainHandler.post(tickerRunnable)
+            overlayController?.updateStatus(
+                isListening = running,
+                elapsedSec = LiveState.elapsedSec.value,
+                screenLinked = mediaProjection != null,
+                caption = LiveState.latestCaption.value
+            )
         } else {
             LiveState.toastMessage.value = "请先授予「显示在其他应用上层」悬浮窗权限"
         }
@@ -241,90 +268,105 @@ class ListenForegroundService : Service() {
 
     private fun attachMediaProjection(resultCode: Int, data: Intent) {
         stopScreenCapture()
-        // Android 14 requires startForeground with MEDIA_PROJECTION before calling getMediaProjection
-        startForegroundWithTypes(includeProjection = true)
 
-        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = try {
-            mpm.getMediaProjection(resultCode, data)
-        } catch (e: Exception) {
-            LiveState.toastMessage.value = "屏幕联动授权失败：${e.message}"
+        // Only include MICROPHONE type if mic is actually running AND permitted
+        if (!startForegroundWithTypes(includeMic = running, includeProjection = true)) {
+            LiveState.toastMessage.value = "无法启动屏幕联动前台服务"
             return
-        } ?: return
+        }
 
-        mediaProjection = projection
-        projection.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() {
-                mainHandler.post {
-                    stopScreenCapture()
-                    LiveState.toastMessage.value = "屏幕 PPT 联动已结束"
-                }
+        try {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = mpm.getMediaProjection(resultCode, data) ?: run {
+                LiveState.toastMessage.value = "未获取到屏幕投影权限"
+                return
             }
-        }, mainHandler)
 
-        val dm = resources.displayMetrics
-        val targetW = 720.coerceAtMost(dm.widthPixels.coerceAtLeast(360))
-        val targetH = ((dm.heightPixels.toFloat() / dm.widthPixels.coerceAtLeast(1)) * targetW)
-            .roundToInt().coerceAtLeast(640)
-        val densityDpi = dm.densityDpi.coerceAtLeast(160)
-
-        val reader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, 2)
-        imageReader = reader
-        reader.setOnImageAvailableListener({ ir ->
-            val img = try {
-                ir.acquireLatestImage()
-            } catch (_: Exception) {
-                null
-            } ?: return@setOnImageAvailableListener
-
-            try {
-                val now = System.currentTimeMillis()
-                if (now - lastFrameProcessMs < 1100L) return@setOnImageAvailableListener
-                lastFrameProcessMs = now
-
-                val plane = img.planes[0]
-                val buffer = plane.buffer
-                val pixelStride = plane.pixelStride
-                val rowStride = plane.rowStride
-                val rowPadding = rowStride - pixelStride * img.width
-                val rawBitmap = Bitmap.createBitmap(
-                    img.width + rowPadding / pixelStride,
-                    img.height,
-                    Bitmap.Config.ARGB_8888
-                )
-                rawBitmap.copyPixelsFromBuffer(buffer)
-                val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, img.width, img.height)
-                if (rawBitmap !== cropped) rawBitmap.recycle()
-
-                synchronized(frameLock) {
-                    latestFrameBitmap?.recycle()
-                    latestFrameBitmap = cropped
+            mediaProjection = projection
+            projection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post {
+                        stopScreenCapture()
+                        LiveState.toastMessage.value = "屏幕 PPT 联动已结束"
+                    }
                 }
+            }, mainHandler)
 
-                maybeAutoCapturePpt(cropped, now)
-            } catch (_: Exception) {
-            } finally {
-                img.close()
-            }
-        }, mainHandler)
+            val dm = resources.displayMetrics
+            val targetW = 720.coerceAtMost(dm.widthPixels.coerceAtLeast(360))
+            val targetH = ((dm.heightPixels.toFloat() / dm.widthPixels.coerceAtLeast(1)) * targetW)
+                .roundToInt().coerceAtLeast(640)
+            val densityDpi = dm.densityDpi.coerceAtLeast(160)
 
-        virtualDisplay = projection.createVirtualDisplay(
-            "ClassRadar-ScreenPPT",
-            targetW,
-            targetH,
-            densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            mainHandler
-        )
+            val reader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, 2)
+            imageReader = reader
+            val readerHandler = screenHandler ?: mainHandler
 
-        LiveState.isScreenCaptureActive.value = true
-        showOverlayInternal()
-        LiveState.latestCaption.value = "🖥️ 已联动屏幕 PPT · 点「截PPT」随时抓图绑定"
+            reader.setOnImageAvailableListener({ ir ->
+                val img = try {
+                    ir.acquireLatestImage()
+                } catch (_: Throwable) {
+                    null
+                } ?: return@setOnImageAvailableListener
+
+                try {
+                    val now = System.currentTimeMillis()
+                    if (now - lastFrameProcessMs < 1100L) return@setOnImageAvailableListener
+                    lastFrameProcessMs = now
+
+                    val plane = img.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                    val buffer = plane.buffer
+                    val pixelStride = plane.pixelStride
+                    val rowStride = plane.rowStride
+                    if (pixelStride <= 0) return@setOnImageAvailableListener
+
+                    val rowPadding = (rowStride - pixelStride * img.width).coerceAtLeast(0)
+                    val rawBitmap = Bitmap.createBitmap(
+                        img.width + rowPadding / pixelStride,
+                        img.height,
+                        Bitmap.Config.ARGB_8888
+                    )
+                    rawBitmap.copyPixelsFromBuffer(buffer)
+                    val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, img.width, img.height)
+                    if (rawBitmap !== cropped) rawBitmap.recycle()
+
+                    synchronized(frameLock) {
+                        latestFrameBitmap?.recycle()
+                        latestFrameBitmap = cropped
+                    }
+
+                    maybeAutoCapturePpt(cropped, now)
+                } catch (_: Throwable) {
+                } finally {
+                    try {
+                        img.close()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }, readerHandler)
+
+            virtualDisplay = projection.createVirtualDisplay(
+                "ClassRadar-ScreenPPT",
+                targetW,
+                targetH,
+                densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                readerHandler
+            )
+
+            LiveState.isScreenCaptureActive.value = true
+            LiveState.latestCaption.value = "🖥️ 已联动屏幕 PPT · 点「截PPT」随时抓图绑定"
+            showOverlayInternal()
+        } catch (t: Throwable) {
+            stopScreenCapture()
+            LiveState.toastMessage.value = "屏幕联动失败：${t.message ?: "系统限制"}"
+        }
     }
 
     private fun maybeAutoCapturePpt(frame: Bitmap, nowMs: Long) {
+        if (frame.isRecycled) return
         val cfg = repo.loadConfig()
         if (!cfg.autoCapturePpt) return
         if (nowMs - lastAutoPptCheckMs < 4000L) return
@@ -345,7 +387,7 @@ class ListenForegroundService : Service() {
             }
         }
         thumb.recycle()
-        if (sumLuma / 72 < 12) return // Skip near-black / locked screens
+        if (sumLuma / 72 < 12) return
 
         val hash = CoreLogic.computeDHash64(gray)
         val prev = lastAutoPptHash
@@ -357,13 +399,18 @@ class ListenForegroundService : Service() {
 
     private fun captureScreenPptAnchor() {
         val snapshot = synchronized(frameLock) {
-            latestFrameBitmap?.let { bmp ->
+            latestFrameBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
                 bmp.config?.let { cfg -> bmp.copy(cfg, false) } ?: bmp.copy(Bitmap.Config.ARGB_8888, false)
             }
         }
         if (snapshot == null) {
-            LiveState.toastMessage.value = "请先在主页点「联动屏幕PPT」授权屏幕画面"
-            LiveState.latestCaption.value = "⚠️ 尚未开启屏幕联动，请回主页点「联动屏幕PPT」"
+            val tip = if (mediaProjection == null) {
+                "请先回主页点「录屏PPT」授权屏幕共享"
+            } else {
+                "正在等待第一帧屏幕画面，请 1 秒后再试"
+            }
+            LiveState.toastMessage.value = tip
+            LiveState.latestCaption.value = "⚠️ $tip"
             return
         }
         saveBitmapAsAnchor(snapshot, kind = "screen_ppt", feedbackPrefix = "已锚定屏幕PPT")
@@ -372,7 +419,7 @@ class ListenForegroundService : Service() {
 
     private fun markKeyMomentAnchor() {
         val snapshot = synchronized(frameLock) {
-            latestFrameBitmap?.let { bmp ->
+            latestFrameBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
                 bmp.config?.let { cfg -> bmp.copy(cfg, false) } ?: bmp.copy(Bitmap.Config.ARGB_8888, false)
             }
         }
@@ -417,7 +464,7 @@ class ListenForegroundService : Service() {
         )
         val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
         LiveState.currentSession.value = saved
-        LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label（正在识图提取要点...）"
+        LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label（正在识图...）"
         triggerShortVibrate()
 
         analyzeAnchorInBackground(anchor.id, file, kind, label, feedbackPrefix)
@@ -495,7 +542,6 @@ class ListenForegroundService : Service() {
         } catch (e: Exception) {
             LiveState.toastMessage.value = "打开麦克风失败：${e.message}"
             stopListening()
-            stopSelf()
             return
         }
 
@@ -503,7 +549,6 @@ class ListenForegroundService : Service() {
             recorder.release()
             LiveState.toastMessage.value = "麦克风初始化失败"
             stopListening()
-            stopSelf()
             return
         }
 
@@ -616,7 +661,6 @@ class ListenForegroundService : Service() {
 
         val cur = LiveState.currentSession.value
         val nextSegs = cur.segments + seg
-        // Backfill linkedTranscript for nearby visual anchors within 35s
         val nextAnchors = cur.anchors.map { anc ->
             if (kotlin.math.abs(timeSec - anc.timeSec) <= 35) {
                 anc.copy(linkedTranscript = CoreLogic.findSurroundingTranscript(nextSegs, anc.timeSec))
@@ -726,17 +770,17 @@ class ListenForegroundService : Service() {
     private fun stopScreenCapture() {
         try {
             virtualDisplay?.release()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         virtualDisplay = null
         try {
             imageReader?.close()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         imageReader = null
         try {
             mediaProjection?.stop()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         mediaProjection = null
         synchronized(frameLock) {
@@ -771,6 +815,9 @@ class ListenForegroundService : Service() {
         LiveState.isOverlayActive.value = false
         stopScreenCapture()
         stopListening()
+        screenThread?.quitSafely()
+        screenThread = null
+        screenHandler = null
         visionExecutor?.shutdown()
         visionExecutor = null
         super.onDestroy()

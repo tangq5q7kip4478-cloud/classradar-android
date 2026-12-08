@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -34,6 +35,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
@@ -66,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var currentConfig = AppConfig()
     private var selectedChunkSec = 12
     private var activeTab = "listen"
+    private var activeSubTab = "transcript" // transcript | anchors | summary
     private var isSyncingFields = false
     private var pendingCameraFile: File? = null
     private var renderedAnchorsKey = ""
@@ -82,15 +85,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabSettingsScroll: ScrollView
 
     private lateinit var toggleListenBtn: MaterialButton
-    private lateinit var toggleOverlayBtn: MaterialButton
-    private lateinit var linkScreenPptBtn: MaterialButton
+    private lateinit var tileOverlay: LinearLayout
+    private lateinit var tileOverlayLabel: TextView
+    private lateinit var tileScreenPpt: LinearLayout
+    private lateinit var tileScreenPptLabel: TextView
     private lateinit var micLevelBar: ProgressBar
     private lateinit var listenDetailText: TextView
+
+    private lateinit var subTabTranscriptBtn: TextView
+    private lateinit var subTabAnchorsBtn: TextView
+    private lateinit var subTabSummaryBtn: TextView
+    private lateinit var subPanelTranscript: LinearLayout
+    private lateinit var subPanelAnchors: LinearLayout
+    private lateinit var subPanelSummary: LinearLayout
+
     private lateinit var anchorsHeaderLabel: TextView
     private lateinit var anchorsEmptyText: TextView
     private lateinit var anchorsListLayout: LinearLayout
     private lateinit var transcriptTextView: TextView
     private lateinit var manualNoteInput: EditText
+    private lateinit var alertsCard: LinearLayout
     private lateinit var alertCountLabel: TextView
     private lateinit var alertsListText: TextView
     private lateinit var extraNotesInput: EditText
@@ -146,7 +160,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ListenForegroundService.EXTRA_RESULT_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, intent)
-            toast("已联动屏幕 PPT，悬浮窗可随时抓图绑定")
+            toast("已联动屏幕 PPT，悬浮窗可随时抓图")
         } else {
             toast("已取消屏幕 PPT 联动")
         }
@@ -217,6 +231,7 @@ class MainActivity : AppCompatActivity() {
         loadSettingsIntoViews()
         observeLiveState()
         switchTab("listen")
+        switchSubTab("transcript")
         handleIncomingIntent(intent)
     }
 
@@ -247,15 +262,26 @@ class MainActivity : AppCompatActivity() {
         tabSettingsScroll = findViewById(R.id.tabSettingsScroll)
 
         toggleListenBtn = findViewById(R.id.toggleListenBtn)
-        toggleOverlayBtn = findViewById(R.id.toggleOverlayBtn)
-        linkScreenPptBtn = findViewById(R.id.linkScreenPptBtn)
+        tileOverlay = findViewById(R.id.tileOverlay)
+        tileOverlayLabel = findViewById(R.id.tileOverlayLabel)
+        tileScreenPpt = findViewById(R.id.tileScreenPpt)
+        tileScreenPptLabel = findViewById(R.id.tileScreenPptLabel)
         micLevelBar = findViewById(R.id.micLevelBar)
         listenDetailText = findViewById(R.id.listenDetailText)
+
+        subTabTranscriptBtn = findViewById(R.id.subTabTranscriptBtn)
+        subTabAnchorsBtn = findViewById(R.id.subTabAnchorsBtn)
+        subTabSummaryBtn = findViewById(R.id.subTabSummaryBtn)
+        subPanelTranscript = findViewById(R.id.subPanelTranscript)
+        subPanelAnchors = findViewById(R.id.subPanelAnchors)
+        subPanelSummary = findViewById(R.id.subPanelSummary)
+
         anchorsHeaderLabel = findViewById(R.id.anchorsHeaderLabel)
         anchorsEmptyText = findViewById(R.id.anchorsEmptyText)
         anchorsListLayout = findViewById(R.id.anchorsListLayout)
         transcriptTextView = findViewById(R.id.transcriptTextView)
         manualNoteInput = findViewById(R.id.manualNoteInput)
+        alertsCard = findViewById(R.id.alertsCard)
         alertCountLabel = findViewById(R.id.alertCountLabel)
         alertsListText = findViewById(R.id.alertsListText)
         extraNotesInput = findViewById(R.id.extraNotesInput)
@@ -284,6 +310,10 @@ class MainActivity : AppCompatActivity() {
         navListenBtn.setOnClickListener { switchTab("listen") }
         navArchiveBtn.setOnClickListener { switchTab("archive") }
         navSettingsBtn.setOnClickListener { switchTab("settings") }
+
+        subTabTranscriptBtn.setOnClickListener { switchSubTab("transcript") }
+        subTabAnchorsBtn.setOnClickListener { switchSubTab("anchors") }
+        subTabSummaryBtn.setOnClickListener { switchSubTab("summary") }
 
         findViewById<Button>(R.id.ackAlertBtn).setOnClickListener {
             LiveState.activeBannerAlert.value = null
@@ -317,7 +347,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        toggleOverlayBtn.setOnClickListener {
+        tileOverlay.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 toast("请开启「显示在其他应用上层」以边看 PPT 边录音")
                 val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
@@ -327,41 +357,36 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        linkScreenPptBtn.setOnClickListener {
+        tileScreenPpt.setOnClickListener {
             if (LiveState.isScreenCaptureActive.value) {
                 sendServiceAction(ListenForegroundService.ACTION_STOP_PROJECTION)
                 toast("已关闭屏幕 PPT 联动")
                 return@setOnClickListener
             }
             if (!Settings.canDrawOverlays(this)) {
-                toast("建议先允许悬浮窗权限，再联动屏幕 PPT")
+                toast("请先开启悬浮窗权限，再联动屏幕 PPT")
                 val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
                 overlayPermLauncher.launch(i)
                 return@setOnClickListener
             }
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            } else {
+                mpm.createScreenCaptureIntent()
+            }
+            screenCaptureLauncher.launch(captureIntent)
         }
 
-        findViewById<MaterialButton>(R.id.capturePhotoBtn).setOnClickListener {
+        findViewById<LinearLayout>(R.id.tileCamera).setOnClickListener {
             launchCameraCapture()
         }
 
-        findViewById<MaterialButton>(R.id.pickImageBtn).setOnClickListener {
-            pickImageLauncher.launch("image/*")
+        findViewById<LinearLayout>(R.id.tileImport).setOnClickListener {
+            showImportPickerDialog()
         }
 
-        findViewById<MaterialButton>(R.id.importAudioBtn).setOnClickListener {
-            currentConfig = repo.loadConfig()
-            if (currentConfig.apiKey.isBlank()) {
-                toast("请先到「设置」页填入阿里云 API Key")
-                switchTab("settings")
-                return@setOnClickListener
-            }
-            pickAudioLauncher.launch(arrayOf("audio/*"))
-        }
-
-        findViewById<MaterialButton>(R.id.newSessionBtn).setOnClickListener {
+        findViewById<TextView>(R.id.newSessionBtn).setOnClickListener {
             if (LiveState.isListening.value) {
                 stopListenService()
             }
@@ -460,6 +485,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showImportPickerDialog() {
+        val options = arrayOf("🖼️ 从相册选图（绑定PPT/板书）", "🎙️ 导入短录音转写（≤ 7 MB）")
+        AlertDialog.Builder(this)
+            .setTitle("选择导入类型")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    pickImageLauncher.launch("image/*")
+                } else {
+                    currentConfig = repo.loadConfig()
+                    if (currentConfig.apiKey.isBlank()) {
+                        toast("请先到「设置」页填入阿里云 API Key")
+                        switchTab("settings")
+                    } else {
+                        pickAudioLauncher.launch(arrayOf("audio/*"))
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun observeLiveState() {
         lifecycleScope.launch {
             combine(
@@ -479,8 +524,17 @@ class MainActivity : AppCompatActivity() {
             combine(LiveState.isOverlayActive, LiveState.isScreenCaptureActive) { overlay, screen ->
                 overlay to screen
             }.collect { (overlay, screen) ->
-                toggleOverlayBtn.text = if (overlay) "🪟 关闭悬浮窗" else "🪟 悬浮窗"
-                linkScreenPptBtn.text = if (screen) "🖥️ PPT联动中" else "🖥️ 联动屏幕PPT"
+                tileOverlay.setBackgroundResource(if (overlay) R.drawable.bg_tile_active else R.drawable.bg_tile)
+                tileOverlayLabel.text = if (overlay) "悬浮窗已开" else "悬浮窗"
+                tileOverlayLabel.setTextColor(
+                    ContextCompat.getColor(this@MainActivity, if (overlay) R.color.primary else R.color.ink)
+                )
+
+                tileScreenPpt.setBackgroundResource(if (screen) R.drawable.bg_tile_active else R.drawable.bg_tile)
+                tileScreenPptLabel.text = if (screen) "PPT已联动" else "录屏PPT"
+                tileScreenPptLabel.setTextColor(
+                    ContextCompat.getColor(this@MainActivity, if (screen) R.color.primary else R.color.ink)
+                )
             }
         }
 
@@ -531,19 +585,19 @@ class MainActivity : AppCompatActivity() {
         isSyncingFields = false
 
         listenStatusPill.text = when {
-            snap.listening -> "监听中"
+            snap.listening -> "● 录音中"
             snap.pending > 0 -> "转写中"
             else -> "待机"
         }
-        listenStatusPill.setBackgroundColor(
-            ContextCompat.getColor(this, if (snap.listening) R.color.red_soft else R.color.border)
+        listenStatusPill.setBackgroundResource(
+            if (snap.listening) R.drawable.bg_pill_live else R.drawable.bg_pill_neutral
         )
         listenStatusPill.setTextColor(
             ContextCompat.getColor(this, if (snap.listening) R.color.red else R.color.ink)
         )
 
         metaStatsText.text =
-            "已录 ${snap.session.segments.size} 段 · 锚定 ${snap.session.anchors.size} 处 · 跳过 ${snap.skipped} 段静音"
+            "${snap.session.segments.size} 段字幕 · ${snap.session.anchors.size} 处图/PPT · 静音跳过 ${snap.skipped}"
         listenDetailText.text = snap.statusText
 
         toggleListenBtn.text = if (snap.listening) "⏹ 停止听课" else "🎙️ 开始锁屏听课"
@@ -552,6 +606,7 @@ class MainActivity : AppCompatActivity() {
             if (snap.listening) R.color.red else R.color.primary
         )
 
+        subTabAnchorsBtn.text = "🖼️ 图/PPT (${snap.session.anchors.size})"
         renderAnchorsList(snap.session.anchors)
 
         if (snap.session.segments.isEmpty()) {
@@ -588,10 +643,11 @@ class MainActivity : AppCompatActivity() {
             transcriptTextView.text = ssb
         }
 
-        alertCountLabel.text = "⚠️ 本节提醒命中（${snap.session.alerts.size}）"
         if (snap.session.alerts.isEmpty()) {
-            alertsListText.text = "暂未命中关键词"
+            alertsCard.visibility = View.GONE
         } else {
+            alertsCard.visibility = View.VISIBLE
+            alertCountLabel.text = "⚠️ 本节提醒命中（${snap.session.alerts.size}）"
             alertsListText.text = snap.session.alerts.joinToString("\n\n") { a ->
                 "[${a.timeLabel}] 命中：${a.keywords.joinToString(" / ")}\n${a.snippet}"
             }
@@ -618,7 +674,7 @@ class MainActivity : AppCompatActivity() {
         for (anc in anchors) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#F8FAFC"))
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
                 setPadding(24, 20, 24, 20)
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -732,6 +788,7 @@ class MainActivity : AppCompatActivity() {
         val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
         LiveState.currentSession.value = saved
         LiveState.latestCaption.value = "✓ 已绑定${CoreLogic.anchorKindLabel(kind)} @ $label"
+        switchSubTab("anchors")
         toast("已锚定至 $label")
         analyzeAnchorManually(anchor, silentWhenNoKey = true)
     }
@@ -783,6 +840,26 @@ class MainActivity : AppCompatActivity() {
     private fun sendServiceAction(action: String) {
         val intent = Intent(this, ListenForegroundService::class.java).apply { this.action = action }
         startService(intent)
+    }
+
+    private fun switchSubTab(sub: String) {
+        activeSubTab = sub
+        subPanelTranscript.visibility = if (sub == "transcript") View.VISIBLE else View.GONE
+        subPanelAnchors.visibility = if (sub == "anchors") View.VISIBLE else View.GONE
+        subPanelSummary.visibility = if (sub == "summary") View.VISIBLE else View.GONE
+
+        val primaryColor = ContextCompat.getColor(this, R.color.primary)
+        val mutedColor = ContextCompat.getColor(this, R.color.muted)
+        val map = mapOf(
+            "transcript" to subTabTranscriptBtn,
+            "anchors" to subTabAnchorsBtn,
+            "summary" to subTabSummaryBtn
+        )
+        map.forEach { (key, btn) ->
+            val selected = key == sub
+            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
+            btn.setTextColor(if (selected) primaryColor else mutedColor)
+        }
     }
 
     private fun switchTab(tab: String) {
@@ -946,6 +1023,7 @@ class MainActivity : AppCompatActivity() {
             res.onSuccess { summary ->
                 val saved = repo.upsertSession(cur.copy(summary = summary))
                 LiveState.currentSession.value = saved
+                switchSubTab("summary")
                 toast("音-图-PPT 融合总结已生成")
             }.onFailure { err ->
                 LiveState.currentSession.value = repo.upsertSession(cur)
