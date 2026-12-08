@@ -146,14 +146,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="3dp"
-                    android:text="概率论示例 · 点按知识点查看"
+                    android:text="概率论示例 · 点按星图节点查看"
                     android:textColor="@color/home_muted"
                     android:textSize="13sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:layout_marginBottom="10dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
@@ -163,7 +163,10 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:minHeight="276dp" />
+                        android:elevation="2dp"
+                        android:minHeight="292dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="12dp" />
 
                     <LinearLayout
                         android:layout_width="wrap_content"
