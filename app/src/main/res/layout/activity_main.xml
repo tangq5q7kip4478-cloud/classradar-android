@@ -187,16 +187,74 @@
                         android:orientation="horizontal">
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/toggleOverlayBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="🪟 悬浮窗"
+                            android:textSize="12sp" />
+
+                        <View
+                            android:layout_width="6dp"
+                            android:layout_height="1dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/linkScreenPptBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="🖥️ 联动屏幕PPT"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/capturePhotoBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="📷 拍照锚定"
+                            android:textSize="12sp" />
+
+                        <View
+                            android:layout_width="6dp"
+                            android:layout_height="1dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/pickImageBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="🖼️ 相册传图"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/importAudioBtn"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="📂 导入短录音"
-                            android:textSize="12.5sp" />
+                            android:textSize="12sp" />
 
                         <View
-                            android:layout_width="8dp"
+                            android:layout_width="6dp"
                             android:layout_height="1dp" />
 
                         <com.google.android.material.button.MaterialButton
@@ -206,8 +264,43 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="➕ 新建一节课"
-                            android:textSize="12.5sp" />
+                            android:textSize="12sp" />
                     </LinearLayout>
+                </LinearLayout>
+
+                <!-- Visual Anchors Timeline Card (音-图-PPT 联合时间轴) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:id="@+id/anchorsHeaderLabel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="🖼️ 音-图-PPT 锚定时间轴（0）"
+                        android:textColor="@color/ink"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/anchorsEmptyText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="打开「悬浮窗」边看课件边录音，随时点击「截PPT / 拍板书」即可把当前画面与老师原话绑定在这里。"
+                        android:textColor="@color/muted"
+                        android:textSize="12.5sp" />
+
+                    <LinearLayout
+                        android:id="@+id/anchorsListLayout"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
                 </LinearLayout>
 
                 <!-- Transcript Card -->
@@ -331,7 +424,7 @@
                         android:layout_height="46dp"
                         android:layout_marginTop="10dp"
                         android:backgroundTint="@color/ink"
-                        android:text="✨ 一键生成重点总结（阿里云）"
+                        android:text="✨ 一键融合总结（音 + 图 + PPT）"
                         android:textColor="@color/surface"
                         android:textSize="14sp"
                         android:textStyle="bold"
@@ -551,6 +644,50 @@
                         android:padding="10dp"
                         android:textSize="13.5sp" />
 
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="视觉识图模型（Vision Model · 识别PPT/板书）"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/cfgVisionModelInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:background="#F8FAFC"
+                        android:inputType="text"
+                        android:padding="10dp"
+                        android:textSize="13.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetVlPlusBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:text="qwen-vl-plus"
+                            android:textSize="11sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetVlMaxBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:text="qwen-vl-max"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -675,6 +812,15 @@
                         android:layout_marginTop="10dp"
                         android:checked="true"
                         android:text="命中关键词时手机震动 + 高优弹窗通知"
+                        android:textSize="13.5sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/cfgAutoPptSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="false"
+                        android:text="联动屏幕时自动感知 PPT 翻页并抓图"
                         android:textSize="13.5sp" />
 
                     <LinearLayout

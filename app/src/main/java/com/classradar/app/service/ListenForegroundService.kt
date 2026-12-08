@@ -1,6 +1,7 @@
 package com.classradar.app.service
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,11 +10,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.ImageReader
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -25,9 +35,12 @@ import com.classradar.app.R
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.TranscriptSegment
+import com.classradar.app.core.CoreLogic.VisualAnchor
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.net.DashScopeClient
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -37,6 +50,16 @@ class ListenForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.classradar.app.START_LISTEN"
         const val ACTION_STOP = "com.classradar.app.STOP_LISTEN"
+        const val ACTION_ATTACH_PROJECTION = "com.classradar.app.ATTACH_PROJECTION"
+        const val ACTION_STOP_PROJECTION = "com.classradar.app.STOP_PROJECTION"
+        const val ACTION_CAPTURE_SCREEN_PPT = "com.classradar.app.CAPTURE_SCREEN_PPT"
+        const val ACTION_MARK_KEY_MOMENT = "com.classradar.app.MARK_KEY_MOMENT"
+        const val ACTION_TOGGLE_OVERLAY = "com.classradar.app.TOGGLE_OVERLAY"
+        const val ACTION_SHOW_OVERLAY = "com.classradar.app.SHOW_OVERLAY"
+
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
+
         const val CHANNEL_ONGOING = "listen_ongoing"
         const val CHANNEL_ALERT = "keyword_alert"
         private const val NOTIF_ONGOING_ID = 1001
@@ -44,27 +67,102 @@ class ListenForegroundService : Service() {
     }
 
     private lateinit var repo: AppRepository
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioRecord: AudioRecord? = null
     private var recordThread: Thread? = null
     private var asrExecutor: ExecutorService? = null
+    private var visionExecutor: ExecutorService? = null
+
+    private var overlayController: FloatingOverlayController? = null
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+
+    @Volatile
+    private var latestFrameBitmap: Bitmap? = null
+    private val frameLock = Any()
+    private var lastFrameProcessMs = 0L
+    private var lastAutoPptCheckMs = 0L
+    private var lastAutoPptHash: Long? = null
 
     @Volatile
     private var running = false
     private var sessionStartMs = 0L
 
+    private val tickerRunnable = object : Runnable {
+        override fun run() {
+            if (running && sessionStartMs > 0L) {
+                LiveState.elapsedSec.value = ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
+            }
+            overlayController?.updateStatus(
+                isListening = running,
+                elapsedSec = LiveState.elapsedSec.value,
+                screenLinked = mediaProjection != null,
+                caption = LiveState.latestCaption.value
+            )
+            if (running || overlayController?.isShowing == true) {
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         repo = AppRepository(this)
         ensureChannels()
+        visionExecutor = Executors.newSingleThreadExecutor()
+        overlayController = FloatingOverlayController(
+            context = this,
+            onCapturePpt = { captureScreenPptAnchor() },
+            onOpenCamera = { openMainForCamera() },
+            onMarkKey = { markKeyMomentAnchor() },
+            onOpenHome = { openMainHome() }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopScreenCapture()
                 stopListening()
-                stopSelf()
+                if (overlayController?.isShowing != true) {
+                    stopSelf()
+                }
                 return START_NOT_STICKY
+            }
+            ACTION_ATTACH_PROJECTION -> {
+                val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                } else {
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                }
+                if (code == Activity.RESULT_OK && data != null) {
+                    attachMediaProjection(code, data)
+                }
+            }
+            ACTION_STOP_PROJECTION -> {
+                stopScreenCapture()
+            }
+            ACTION_CAPTURE_SCREEN_PPT -> {
+                captureScreenPptAnchor()
+            }
+            ACTION_MARK_KEY_MOMENT -> {
+                markKeyMomentAnchor()
+            }
+            ACTION_TOGGLE_OVERLAY -> {
+                if (overlayController?.isShowing == true) {
+                    overlayController?.hide()
+                    LiveState.isOverlayActive.value = false
+                    if (!running && mediaProjection == null) stopSelf()
+                } else {
+                    showOverlayInternal()
+                }
+            }
+            ACTION_SHOW_OVERLAY -> {
+                showOverlayInternal()
             }
             ACTION_START, null -> {
                 if (!running) {
@@ -75,6 +173,29 @@ class ListenForegroundService : Service() {
         return START_STICKY
     }
 
+    private fun startForegroundWithTypes(includeProjection: Boolean) {
+        val notif = buildOngoingNotification(
+            if (includeProjection) "正在听课 · 屏幕 PPT 已联动" else "正在后台收音 · 静音自动跳过"
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val types = if (includeProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIF_ONGOING_ID, notif, types)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = if (includeProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIF_ONGOING_ID, notif, type)
+        } else {
+            startForeground(NOTIF_ONGOING_ID, notif)
+        }
+    }
+
     private fun startListening() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             LiveState.toastMessage.value = "缺少麦克风权限，无法开始收音"
@@ -82,12 +203,7 @@ class ListenForegroundService : Service() {
             return
         }
 
-        val notif = buildOngoingNotification("正在后台收音 · 静音自动跳过")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ONGOING_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(NOTIF_ONGOING_ID, notif)
-        }
+        startForegroundWithTypes(includeProjection = mediaProjection != null)
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClassRadar:ListenWakeLock").apply {
@@ -97,10 +213,268 @@ class ListenForegroundService : Service() {
         asrExecutor = Executors.newSingleThreadExecutor()
         running = true
         sessionStartMs = System.currentTimeMillis()
+        LiveState.elapsedSec.value = 0
         LiveState.isListening.value = true
         LiveState.statusText.value = "锁屏监听中 · 静音段自动跳过"
 
+        mainHandler.removeCallbacks(tickerRunnable)
+        mainHandler.post(tickerRunnable)
         recordThread = Thread({ captureLoop() }, "ClassRadar-AudioCapture").apply { start() }
+    }
+
+    private fun showOverlayInternal() {
+        if (!running && mediaProjection == null) {
+            // Ensure foreground anchor if user opens overlay before starting mic
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startForegroundWithTypes(includeProjection = false)
+            }
+        }
+        val ok = overlayController?.show() == true
+        LiveState.isOverlayActive.value = ok
+        if (ok) {
+            mainHandler.removeCallbacks(tickerRunnable)
+            mainHandler.post(tickerRunnable)
+        } else {
+            LiveState.toastMessage.value = "请先授予「显示在其他应用上层」悬浮窗权限"
+        }
+    }
+
+    private fun attachMediaProjection(resultCode: Int, data: Intent) {
+        stopScreenCapture()
+        // Android 14 requires startForeground with MEDIA_PROJECTION before calling getMediaProjection
+        startForegroundWithTypes(includeProjection = true)
+
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = try {
+            mpm.getMediaProjection(resultCode, data)
+        } catch (e: Exception) {
+            LiveState.toastMessage.value = "屏幕联动授权失败：${e.message}"
+            return
+        } ?: return
+
+        mediaProjection = projection
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post {
+                    stopScreenCapture()
+                    LiveState.toastMessage.value = "屏幕 PPT 联动已结束"
+                }
+            }
+        }, mainHandler)
+
+        val dm = resources.displayMetrics
+        val targetW = 720.coerceAtMost(dm.widthPixels.coerceAtLeast(360))
+        val targetH = ((dm.heightPixels.toFloat() / dm.widthPixels.coerceAtLeast(1)) * targetW)
+            .roundToInt().coerceAtLeast(640)
+        val densityDpi = dm.densityDpi.coerceAtLeast(160)
+
+        val reader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+        reader.setOnImageAvailableListener({ ir ->
+            val img = try {
+                ir.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            } ?: return@setOnImageAvailableListener
+
+            try {
+                val now = System.currentTimeMillis()
+                if (now - lastFrameProcessMs < 1100L) return@setOnImageAvailableListener
+                lastFrameProcessMs = now
+
+                val plane = img.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * img.width
+                val rawBitmap = Bitmap.createBitmap(
+                    img.width + rowPadding / pixelStride,
+                    img.height,
+                    Bitmap.Config.ARGB_8888
+                )
+                rawBitmap.copyPixelsFromBuffer(buffer)
+                val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, img.width, img.height)
+                if (rawBitmap !== cropped) rawBitmap.recycle()
+
+                synchronized(frameLock) {
+                    latestFrameBitmap?.recycle()
+                    latestFrameBitmap = cropped
+                }
+
+                maybeAutoCapturePpt(cropped, now)
+            } catch (_: Exception) {
+            } finally {
+                img.close()
+            }
+        }, mainHandler)
+
+        virtualDisplay = projection.createVirtualDisplay(
+            "ClassRadar-ScreenPPT",
+            targetW,
+            targetH,
+            densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            mainHandler
+        )
+
+        LiveState.isScreenCaptureActive.value = true
+        showOverlayInternal()
+        LiveState.latestCaption.value = "🖥️ 已联动屏幕 PPT · 点「截PPT」随时抓图绑定"
+    }
+
+    private fun maybeAutoCapturePpt(frame: Bitmap, nowMs: Long) {
+        val cfg = repo.loadConfig()
+        if (!cfg.autoCapturePpt) return
+        if (nowMs - lastAutoPptCheckMs < 4000L) return
+        lastAutoPptCheckMs = nowMs
+
+        val thumb = Bitmap.createScaledBitmap(frame, 9, 8, true)
+        val gray = IntArray(72)
+        var sumLuma = 0L
+        for (y in 0 until 8) {
+            for (x in 0 until 9) {
+                val px = thumb.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val luma = (r * 30 + g * 59 + b * 11) / 100
+                gray[y * 9 + x] = luma
+                sumLuma += luma
+            }
+        }
+        thumb.recycle()
+        if (sumLuma / 72 < 12) return // Skip near-black / locked screens
+
+        val hash = CoreLogic.computeDHash64(gray)
+        val prev = lastAutoPptHash
+        if (prev == null || CoreLogic.hammingDistance64(prev, hash) >= 10) {
+            lastAutoPptHash = hash
+            saveBitmapAsAnchor(frame, kind = "screen_ppt", feedbackPrefix = "自动感知新PPT页")
+        }
+    }
+
+    private fun captureScreenPptAnchor() {
+        val snapshot = synchronized(frameLock) {
+            latestFrameBitmap?.let { bmp ->
+                bmp.config?.let { cfg -> bmp.copy(cfg, false) } ?: bmp.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
+        if (snapshot == null) {
+            LiveState.toastMessage.value = "请先在主页点「联动屏幕PPT」授权屏幕画面"
+            LiveState.latestCaption.value = "⚠️ 尚未开启屏幕联动，请回主页点「联动屏幕PPT」"
+            return
+        }
+        saveBitmapAsAnchor(snapshot, kind = "screen_ppt", feedbackPrefix = "已锚定屏幕PPT")
+        snapshot.recycle()
+    }
+
+    private fun markKeyMomentAnchor() {
+        val snapshot = synchronized(frameLock) {
+            latestFrameBitmap?.let { bmp ->
+                bmp.config?.let { cfg -> bmp.copy(cfg, false) } ?: bmp.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
+        if (snapshot != null) {
+            saveBitmapAsAnchor(snapshot, kind = "screen_ppt", feedbackPrefix = "已标重点 + PPT")
+            snapshot.recycle()
+            return
+        }
+
+        val timeSec = currentElapsedSec()
+        val label = CoreLogic.formatClock(timeSec)
+        val cur = LiveState.currentSession.value
+        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        val anchor = VisualAnchor(
+            id = "anc-${System.currentTimeMillis()}",
+            timeSec = timeSec,
+            timeLabel = label,
+            kind = "key_mark",
+            caption = "重点时刻标记",
+            linkedTranscript = linked
+        )
+        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
+        LiveState.currentSession.value = saved
+        LiveState.latestCaption.value = "🔖 已标记重点时刻 @ $label"
+        triggerShortVibrate()
+    }
+
+    private fun saveBitmapAsAnchor(bitmap: Bitmap, kind: String, feedbackPrefix: String) {
+        val file = repo.saveBitmapAsJpeg(bitmap, kind)
+        val timeSec = currentElapsedSec()
+        val label = CoreLogic.formatClock(timeSec)
+        val cur = LiveState.currentSession.value
+        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        val anchor = VisualAnchor(
+            id = "anc-${System.currentTimeMillis()}",
+            timeSec = timeSec,
+            timeLabel = label,
+            kind = kind,
+            imagePath = file.absolutePath,
+            caption = "",
+            linkedTranscript = linked
+        )
+        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
+        LiveState.currentSession.value = saved
+        LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label（正在识图提取要点...）"
+        triggerShortVibrate()
+
+        analyzeAnchorInBackground(anchor.id, file, kind, label, feedbackPrefix)
+    }
+
+    private fun analyzeAnchorInBackground(
+        anchorId: String,
+        imageFile: File,
+        kind: String,
+        label: String,
+        feedbackPrefix: String
+    ) {
+        val exec = visionExecutor ?: return
+        exec.execute {
+            val cfg = repo.loadConfig()
+            if (cfg.apiKey.isBlank()) return@execute
+            val bytes = try {
+                imageFile.readBytes()
+            } catch (_: Exception) {
+                return@execute
+            }
+            val res = DashScopeClient.analyzeImage(cfg, bytes, kind)
+            res.onSuccess { caption ->
+                if (caption.isNotBlank()) {
+                    val cur = LiveState.currentSession.value
+                    val updatedAnchors = cur.anchors.map {
+                        if (it.id == anchorId) it.copy(caption = caption) else it
+                    }
+                    val saved = repo.upsertSession(cur.copy(anchors = updatedAnchors))
+                    LiveState.currentSession.value = saved
+                    LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label：${caption.take(40)}"
+                }
+            }
+        }
+    }
+
+    private fun openMainForCamera() {
+        val i = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_CAMERA, true)
+        }
+        startActivity(i)
+    }
+
+    private fun openMainHome() {
+        val i = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        startActivity(i)
+    }
+
+    private fun currentElapsedSec(): Int {
+        if (running && sessionStartMs > 0L) {
+            return ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
+        }
+        val segs = LiveState.currentSession.value.segments
+        return segs.lastOrNull()?.timeSec ?: 0
     }
 
     private fun captureLoop() {
@@ -134,7 +508,7 @@ class ListenForegroundService : Service() {
         }
 
         audioRecord = recorder
-        val readBuf = ShortArray(1600) // 100ms @ 16kHz
+        val readBuf = ShortArray(1600)
         val cfgInitial = repo.loadConfig()
         var chunkCapacity = cfgInitial.chunkSec * SAMPLE_RATE
         var chunkPcm = ShortArray(chunkCapacity)
@@ -173,7 +547,6 @@ class ListenForegroundService : Service() {
                 }
             }
 
-            // Flush final partial tail >= 1.5s
             if (chunkLen >= (SAMPLE_RATE * 3) / 2) {
                 val cfg = repo.loadConfig()
                 flushChunk(chunkPcm, chunkLen, peakRms, chunkStartSec, cfg.vadThreshold)
@@ -239,8 +612,19 @@ class ListenForegroundService : Service() {
             hits = hits
         )
 
+        LiveState.latestCaption.value = "[$timeLabel] $text"
+
         val cur = LiveState.currentSession.value
         val nextSegs = cur.segments + seg
+        // Backfill linkedTranscript for nearby visual anchors within 35s
+        val nextAnchors = cur.anchors.map { anc ->
+            if (kotlin.math.abs(timeSec - anc.timeSec) <= 35) {
+                anc.copy(linkedTranscript = CoreLogic.findSurroundingTranscript(nextSegs, anc.timeSec))
+            } else {
+                anc
+            }
+        }
+
         val nextAlerts = if (hits.isNotEmpty()) {
             val recent = nextSegs.takeLast(2).joinToString(" ") { it.text }.takeLast(140)
             val alert = AlertHit(
@@ -257,8 +641,19 @@ class ListenForegroundService : Service() {
             cur.alerts
         }
 
-        val saved = repo.upsertSession(cur.copy(segments = nextSegs, alerts = nextAlerts))
+        val saved = repo.upsertSession(cur.copy(segments = nextSegs, alerts = nextAlerts, anchors = nextAnchors))
         LiveState.currentSession.value = saved
+    }
+
+    private fun triggerShortVibrate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+            vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
+        } else {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            v.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
     }
 
     private fun triggerSystemAlert(keywords: List<String>, snippet: String, vibrate: Boolean) {
@@ -296,7 +691,7 @@ class ListenForegroundService : Service() {
     private fun buildOngoingNotification(text: String) =
         NotificationCompat.Builder(this, CHANNEL_ONGOING)
             .setSmallIcon(R.drawable.ic_notif_mic)
-            .setContentTitle("课堂雷达正在听课")
+            .setContentTitle("课堂雷达正在运行")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(
@@ -313,7 +708,7 @@ class ListenForegroundService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val ongoing = NotificationChannel(
             CHANNEL_ONGOING,
-            "课堂后台收音",
+            "课堂后台收音与屏幕联动",
             NotificationManager.IMPORTANCE_LOW
         )
         val alert = NotificationChannel(
@@ -326,6 +721,30 @@ class ListenForegroundService : Service() {
         }
         nm.createNotificationChannel(ongoing)
         nm.createNotificationChannel(alert)
+    }
+
+    private fun stopScreenCapture() {
+        try {
+            virtualDisplay?.release()
+        } catch (_: Exception) {
+        }
+        virtualDisplay = null
+        try {
+            imageReader?.close()
+        } catch (_: Exception) {
+        }
+        imageReader = null
+        try {
+            mediaProjection?.stop()
+        } catch (_: Exception) {
+        }
+        mediaProjection = null
+        synchronized(frameLock) {
+            latestFrameBitmap?.recycle()
+            latestFrameBitmap = null
+        }
+        lastAutoPptHash = null
+        LiveState.isScreenCaptureActive.value = false
     }
 
     private fun stopListening() {
@@ -347,7 +766,13 @@ class ListenForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(tickerRunnable)
+        overlayController?.hide()
+        LiveState.isOverlayActive.value = false
+        stopScreenCapture()
         stopListening()
+        visionExecutor?.shutdown()
+        visionExecutor = null
         super.onDestroy()
     }
 

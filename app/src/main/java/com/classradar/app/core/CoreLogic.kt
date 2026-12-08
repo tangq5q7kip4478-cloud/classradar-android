@@ -8,6 +8,7 @@ object CoreLogic {
     const val DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     const val DEFAULT_CHAT_MODEL = "qwen-plus"
     const val DEFAULT_ASR_MODEL = "qwen3-asr-flash"
+    const val DEFAULT_VISION_MODEL = "qwen-vl-plus"
 
     val DEFAULT_KEYWORDS = listOf(
         "期末", "考试", "考点", "必考", "重点",
@@ -30,6 +31,16 @@ object CoreLogic {
         val snippet: String
     )
 
+    data class VisualAnchor(
+        val id: String,
+        val timeSec: Int,
+        val timeLabel: String,
+        val kind: String, // screen_ppt | camera_photo | gallery_photo | key_mark
+        val imagePath: String = "",
+        val caption: String = "",
+        val linkedTranscript: String = ""
+    )
+
     data class ClassSession(
         val id: String,
         val courseTitle: String,
@@ -37,6 +48,7 @@ object CoreLogic {
         val updatedAt: String,
         val segments: List<TranscriptSegment> = emptyList(),
         val alerts: List<AlertHit> = emptyList(),
+        val anchors: List<VisualAnchor> = emptyList(),
         val extraNotes: String = "",
         val summary: String = ""
     )
@@ -46,10 +58,12 @@ object CoreLogic {
         val baseUrl: String = DEFAULT_BASE_URL,
         val chatModel: String = DEFAULT_CHAT_MODEL,
         val asrModel: String = DEFAULT_ASR_MODEL,
+        val visionModel: String = DEFAULT_VISION_MODEL,
         val chunkSec: Int = 12,
         val vadThreshold: Double = 0.015,
         val keywords: List<String> = DEFAULT_KEYWORDS,
-        val vibrate: Boolean = true
+        val vibrate: Boolean = true,
+        val autoCapturePpt: Boolean = false
     )
 
     fun formatClock(seconds: Int): String {
@@ -127,10 +141,59 @@ object CoreLogic {
         return buf.array()
     }
 
-    fun buildSummaryPrompt(courseTitle: String, transcript: String, extraNotes: String): Pair<String, String> {
+    fun anchorKindLabel(kind: String): String = when (kind) {
+        "screen_ppt" -> "🖥️ 屏幕PPT"
+        "camera_photo" -> "📷 实拍板书"
+        "gallery_photo" -> "🖼️ 相册课件"
+        else -> "🔖 重点时刻"
+    }
+
+    /**
+     * Extract surrounding transcript segments within [timeSec - windowSec, timeSec + windowSec].
+     */
+    fun findSurroundingTranscript(
+        segments: List<TranscriptSegment>,
+        timeSec: Int,
+        windowSec: Int = 35
+    ): String {
+        if (segments.isEmpty()) return ""
+        val minT = timeSec - windowSec
+        val maxT = timeSec + windowSec
+        val matched = segments.filter { it.timeSec in minT..maxT }
+        val target = matched.ifEmpty { segments.takeLast(2) }
+        return target.joinToString(" ") { "[${it.timeLabel}] ${it.text}" }.take(320)
+    }
+
+    /**
+     * Compute 64-bit difference hash (dHash) over a 9x8 grayscale sample array (length >= 72).
+     */
+    fun computeDHash64(gray9x8: IntArray): Long {
+        if (gray9x8.size < 72) return 0L
+        var hash = 0L
+        var bit = 0
+        for (row in 0 until 8) {
+            val rowOffset = row * 9
+            for (col in 0 until 8) {
+                if (gray9x8[rowOffset + col] > gray9x8[rowOffset + col + 1]) {
+                    hash = hash or (1L shl bit)
+                }
+                bit++
+            }
+        }
+        return hash
+    }
+
+    fun hammingDistance64(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
+
+    fun buildSummaryPrompt(
+        courseTitle: String,
+        transcript: String,
+        extraNotes: String,
+        anchors: List<VisualAnchor> = emptyList()
+    ): Pair<String, String> {
         val system = listOf(
             "你是精炼的个人课堂提效助手。",
-            "请严格基于用户提供的课堂转写和补充笔记，去除口语重复与冗余表达，提炼结构化的复习笔记。",
+            "请严格基于用户提供的课堂转写、屏幕PPT/板书识图要点与补充笔记，去除口语重复与冗余表达，提炼结构化的复习笔记。",
             "严禁编造课堂未提及的作业日期或公式；若某项未出现，写“课堂未提及”。",
             "必须严格使用以下 4 个 Markdown 标题：",
             "### 📌 考试重点与高频结论",
@@ -143,6 +206,19 @@ object CoreLogic {
         sb.append("课程名称：").append(courseTitle.ifBlank { "未命名课堂" })
         if (transcript.isNotBlank()) {
             sb.append("\n\n【课堂语音转写】\n").append(transcript.trim())
+        }
+        if (anchors.isNotEmpty()) {
+            sb.append("\n\n【音-图-PPT 联合锚定记录】\n")
+            for (a in anchors) {
+                sb.append("- [").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind))
+                if (a.caption.isNotBlank()) {
+                    sb.append("\n  画面提取要点：").append(a.caption.trim())
+                }
+                if (a.linkedTranscript.isNotBlank()) {
+                    sb.append("\n  对应老师讲解：").append(a.linkedTranscript.trim())
+                }
+                sb.append("\n")
+            }
         }
         if (extraNotes.isNotBlank()) {
             sb.append("\n\n【补充 PPT / 个人笔记】\n").append(extraNotes.trim())
@@ -160,6 +236,10 @@ object CoreLogic {
             candidates.add(s.courseTitle)
             candidates.add(s.summary)
             candidates.add(s.extraNotes)
+            s.anchors.forEach {
+                candidates.add(it.caption)
+                candidates.add(it.linkedTranscript)
+            }
             s.alerts.forEach { candidates.add(it.snippet) }
             s.segments.forEach { candidates.add(it.text) }
 
@@ -189,6 +269,20 @@ object CoreLogic {
 
         if (session.summary.isNotBlank()) {
             sb.append("## AI 智能重点总结\n\n").append(session.summary.trim()).append("\n\n")
+        }
+
+        if (session.anchors.isNotEmpty()) {
+            sb.append("## 音-图-PPT 联合锚定时间轴\n\n")
+            for (a in session.anchors) {
+                sb.append("- **[").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind)).append("**\n")
+                if (a.caption.isNotBlank()) {
+                    sb.append("  - 画面内容：").append(a.caption.trim()).append("\n")
+                }
+                if (a.linkedTranscript.isNotBlank()) {
+                    sb.append("  - 对应原声：").append(a.linkedTranscript.trim()).append("\n")
+                }
+            }
+            sb.append("\n")
         }
 
         if (session.alerts.isNotEmpty()) {

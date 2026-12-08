@@ -3,6 +3,7 @@ package com.classradar.app.net
 import android.util.Base64
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AppConfig
+import com.classradar.app.core.CoreLogic.VisualAnchor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -86,16 +87,49 @@ object DashScopeClient {
             .map { extractAssistantText(it) }
     }
 
+    fun analyzeImage(config: AppConfig, jpegBytes: ByteArray, kind: String): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("未配置阿里云 API Key"))
+        }
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val dataUri = "data:image/jpeg;base64,$b64"
+        val hint = if (kind == "screen_ppt") {
+            "这是学生正在观看的课件 PPT 截图。请提取页面标题、核心知识点、关键术语与公式，输出简洁要点（不超过 120 字）。"
+        } else {
+            "这是课堂板书或课件照片。请识别并整理其中的标题、关键术语、结论与数学公式，输出简洁要点（不超过 120 字）。"
+        }
+
+        val contentArr = JSONArray()
+            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUri)))
+            .put(JSONObject().put("type", "text").put("text", hint))
+
+        val payload = JSONObject()
+            .put("model", config.visionModel.ifBlank { CoreLogic.DEFAULT_VISION_MODEL })
+            .put("max_tokens", 280)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", contentArr)
+                )
+            )
+
+        return postChatCompletions(config, payload, readTimeoutMs = 45_000)
+            .map { extractAssistantText(it) }
+    }
+
     fun summarizeClass(
         config: AppConfig,
         courseTitle: String,
         transcript: String,
-        extraNotes: String
+        extraNotes: String,
+        anchors: List<VisualAnchor> = emptyList()
     ): Result<String> {
         if (config.apiKey.isBlank()) {
             return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
         }
-        val (sys, usr) = CoreLogic.buildSummaryPrompt(courseTitle, transcript, extraNotes)
+        val (sys, usr) = CoreLogic.buildSummaryPrompt(courseTitle, transcript, extraNotes, anchors)
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", sys))
             .put(JSONObject().put("role", "user").put("content", usr))

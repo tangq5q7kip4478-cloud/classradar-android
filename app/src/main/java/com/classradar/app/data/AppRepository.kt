@@ -1,26 +1,34 @@
 package com.classradar.app.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
 import com.classradar.app.core.CoreLogic.ClassSession
 import com.classradar.app.core.CoreLogic.TranscriptSegment
+import com.classradar.app.core.CoreLogic.VisualAnchor
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 object LiveState {
     val isListening = MutableStateFlow(false)
+    val isOverlayActive = MutableStateFlow(false)
+    val isScreenCaptureActive = MutableStateFlow(false)
     val currentSession = MutableStateFlow(createBlankSession())
     val micLevel = MutableStateFlow(0)
+    val elapsedSec = MutableStateFlow(0)
     val skippedSilenceCount = MutableStateFlow(0)
     val pendingChunks = MutableStateFlow(0)
     val statusText = MutableStateFlow("准备就绪 · 支持息屏后台持续收音")
+    val latestCaption = MutableStateFlow("等待语音或点击截PPT/拍板书...")
     val activeBannerAlert = MutableStateFlow<AlertHit?>(null)
     val toastMessage = MutableStateFlow<String?>(null)
 
@@ -39,8 +47,41 @@ object LiveState {
 }
 
 class AppRepository(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("classradar_prefs", Context.MODE_PRIVATE)
-    private val sessionsFile = File(context.applicationContext.filesDir, "sessions.json")
+    private val appCtx = context.applicationContext
+    private val prefs = appCtx.getSharedPreferences("classradar_prefs", Context.MODE_PRIVATE)
+    private val sessionsFile = File(appCtx.filesDir, "sessions.json")
+
+    fun capturesDir(): File {
+        val dir = File(appCtx.filesDir, "captures")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun saveBitmapAsJpeg(bitmap: Bitmap, prefix: String, maxSide: Int = 1280, quality: Int = 78): File {
+        val w = bitmap.width
+        val h = bitmap.height
+        val longest = maxOf(w, h)
+        val scaled = if (longest > maxSide) {
+            val ratio = maxSide.toFloat() / longest.toFloat()
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (w * ratio).roundToInt().coerceAtLeast(1),
+                (h * ratio).roundToInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+
+        val outFile = File(capturesDir(), "${prefix}_${System.currentTimeMillis()}.jpg")
+        FileOutputStream(outFile).use { fos ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        }
+        if (scaled !== bitmap) {
+            scaled.recycle()
+        }
+        return outFile
+    }
 
     fun loadConfig(): AppConfig {
         val kwRaw = prefs.getString("keywords", null)
@@ -51,10 +92,13 @@ class AppRepository(context: Context) {
                 .trim().trimEnd('/'),
             chatModel = prefs.getString("chatModel", CoreLogic.DEFAULT_CHAT_MODEL) ?: CoreLogic.DEFAULT_CHAT_MODEL,
             asrModel = prefs.getString("asrModel", CoreLogic.DEFAULT_ASR_MODEL) ?: CoreLogic.DEFAULT_ASR_MODEL,
+            visionModel = prefs.getString("visionModel", CoreLogic.DEFAULT_VISION_MODEL)
+                ?: CoreLogic.DEFAULT_VISION_MODEL,
             chunkSec = prefs.getInt("chunkSec", 12).coerceIn(5, 30),
             vadThreshold = prefs.getFloat("vadThreshold", 0.015f).toDouble(),
             keywords = keywords.ifEmpty { CoreLogic.DEFAULT_KEYWORDS },
-            vibrate = prefs.getBoolean("vibrate", true)
+            vibrate = prefs.getBoolean("vibrate", true),
+            autoCapturePpt = prefs.getBoolean("autoCapturePpt", false)
         )
     }
 
@@ -64,10 +108,12 @@ class AppRepository(context: Context) {
             .putString("baseUrl", cfg.baseUrl.trim().trimEnd('/').ifEmpty { CoreLogic.DEFAULT_BASE_URL })
             .putString("chatModel", cfg.chatModel.trim().ifEmpty { CoreLogic.DEFAULT_CHAT_MODEL })
             .putString("asrModel", cfg.asrModel.trim().ifEmpty { CoreLogic.DEFAULT_ASR_MODEL })
+            .putString("visionModel", cfg.visionModel.trim().ifEmpty { CoreLogic.DEFAULT_VISION_MODEL })
             .putInt("chunkSec", cfg.chunkSec.coerceIn(5, 30))
             .putFloat("vadThreshold", cfg.vadThreshold.toFloat())
             .putString("keywords", cfg.keywords.joinToString(", "))
             .putBoolean("vibrate", cfg.vibrate)
+            .putBoolean("autoCapturePpt", cfg.autoCapturePpt)
             .apply()
     }
 
@@ -137,6 +183,20 @@ class AppRepository(context: Context) {
             )
         }
 
+        val anchors = JSONArray()
+        s.anchors.forEach { anc ->
+            anchors.put(
+                JSONObject()
+                    .put("id", anc.id)
+                    .put("timeSec", anc.timeSec)
+                    .put("timeLabel", anc.timeLabel)
+                    .put("kind", anc.kind)
+                    .put("imagePath", anc.imagePath)
+                    .put("caption", anc.caption)
+                    .put("linkedTranscript", anc.linkedTranscript)
+            )
+        }
+
         return JSONObject()
             .put("id", s.id)
             .put("courseTitle", s.courseTitle)
@@ -144,6 +204,7 @@ class AppRepository(context: Context) {
             .put("updatedAt", s.updatedAt)
             .put("segments", segs)
             .put("alerts", alerts)
+            .put("anchors", anchors)
             .put("extraNotes", s.extraNotes)
             .put("summary", s.summary)
     }
@@ -183,6 +244,23 @@ class AppRepository(context: Context) {
             )
         }
 
+        val ancArr = obj.optJSONArray("anchors") ?: JSONArray()
+        val anchors = ArrayList<VisualAnchor>(ancArr.length())
+        for (i in 0 until ancArr.length()) {
+            val o = ancArr.getJSONObject(i)
+            anchors.add(
+                VisualAnchor(
+                    id = o.optString("id"),
+                    timeSec = o.optInt("timeSec"),
+                    timeLabel = o.optString("timeLabel", "00:00"),
+                    kind = o.optString("kind", "key_mark"),
+                    imagePath = o.optString("imagePath"),
+                    caption = o.optString("caption"),
+                    linkedTranscript = o.optString("linkedTranscript")
+                )
+            )
+        }
+
         return ClassSession(
             id = obj.optString("id"),
             courseTitle = obj.optString("courseTitle", "未命名课堂"),
@@ -190,6 +268,7 @@ class AppRepository(context: Context) {
             updatedAt = obj.optString("updatedAt"),
             segments = segments,
             alerts = alerts,
+            anchors = anchors,
             extraNotes = obj.optString("extraNotes"),
             summary = obj.optString("summary")
         )

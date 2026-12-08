@@ -1,18 +1,23 @@
 package com.classradar.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.text.Editable
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -22,6 +27,7 @@ import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -31,12 +37,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
 import com.classradar.app.core.CoreLogic.ClassSession
 import com.classradar.app.core.CoreLogic.TranscriptSegment
+import com.classradar.app.core.CoreLogic.VisualAnchor
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.net.DashScopeClient
@@ -46,14 +54,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_OPEN_CAMERA = "open_camera"
+    }
 
     private lateinit var repo: AppRepository
     private var currentConfig = AppConfig()
     private var selectedChunkSec = 12
     private var activeTab = "listen"
     private var isSyncingFields = false
+    private var pendingCameraFile: File? = null
+    private var renderedAnchorsKey = ""
 
     private lateinit var courseTitleInput: EditText
     private lateinit var listenStatusPill: TextView
@@ -67,8 +82,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabSettingsScroll: ScrollView
 
     private lateinit var toggleListenBtn: MaterialButton
+    private lateinit var toggleOverlayBtn: MaterialButton
+    private lateinit var linkScreenPptBtn: MaterialButton
     private lateinit var micLevelBar: ProgressBar
     private lateinit var listenDetailText: TextView
+    private lateinit var anchorsHeaderLabel: TextView
+    private lateinit var anchorsEmptyText: TextView
+    private lateinit var anchorsListLayout: LinearLayout
     private lateinit var transcriptTextView: TextView
     private lateinit var manualNoteInput: EditText
     private lateinit var alertCountLabel: TextView
@@ -84,9 +104,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cfgBaseUrlInput: EditText
     private lateinit var cfgChatModelInput: EditText
     private lateinit var cfgAsrModelInput: EditText
+    private lateinit var cfgVisionModelInput: EditText
     private lateinit var configFeedbackText: TextView
     private lateinit var cfgKeywordsInput: EditText
     private lateinit var cfgVibrateSwitch: SwitchCompat
+    private lateinit var cfgAutoPptSwitch: SwitchCompat
 
     private lateinit var navListenBtn: Button
     private lateinit var navArchiveBtn: Button
@@ -101,6 +123,76 @@ class MainActivity : AppCompatActivity() {
             startListenService()
         } else {
             toast("需要麦克风权限才能课堂听记")
+        }
+    }
+
+    private val overlayPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (Settings.canDrawOverlays(this)) {
+            sendServiceAction(ListenForegroundService.ACTION_SHOW_OVERLAY)
+        } else {
+            toast("未获得悬浮窗权限")
+        }
+    }
+
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val intent = Intent(this, ListenForegroundService::class.java).apply {
+                action = ListenForegroundService.ACTION_ATTACH_PROJECTION
+                putExtra(ListenForegroundService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ListenForegroundService.EXTRA_RESULT_DATA, result.data)
+            }
+            ContextCompat.startForegroundService(this, intent)
+            toast("已联动屏幕 PPT，悬浮窗可随时抓图绑定")
+        } else {
+            toast("已取消屏幕 PPT 联动")
+        }
+    }
+
+    private val takePictureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val rawFile = pendingCameraFile
+        pendingCameraFile = null
+        if (!success || rawFile == null || !rawFile.exists()) return@registerForActivityResult
+
+        lifecycleScope.launch {
+            val savedFile = withContext(Dispatchers.IO) {
+                val bmp = decodeSampledBitmap(rawFile.absolutePath, maxSide = 1600) ?: return@withContext null
+                val compressed = repo.saveBitmapAsJpeg(bmp, "camera")
+                bmp.recycle()
+                rawFile.delete()
+                compressed
+            }
+            if (savedFile != null) {
+                attachVisualAnchor(savedFile, kind = "camera_photo")
+            } else {
+                toast("读取照片失败")
+            }
+        }
+    }
+
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val savedFile = withContext(Dispatchers.IO) {
+                val bmp = contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                } ?: return@withContext null
+                val compressed = repo.saveBitmapAsJpeg(bmp, "gallery")
+                bmp.recycle()
+                compressed
+            }
+            if (savedFile != null) {
+                attachVisualAnchor(savedFile, kind = "gallery_photo")
+            } else {
+                toast("读取图片失败")
+            }
         }
     }
 
@@ -125,6 +217,21 @@ class MainActivity : AppCompatActivity() {
         loadSettingsIntoViews()
         observeLiveState()
         switchTab("listen")
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_OPEN_CAMERA, false) == true) {
+            i.removeExtra(EXTRA_OPEN_CAMERA)
+            switchTab("listen")
+            launchCameraCapture()
+        }
     }
 
     private fun bindViews() {
@@ -140,8 +247,13 @@ class MainActivity : AppCompatActivity() {
         tabSettingsScroll = findViewById(R.id.tabSettingsScroll)
 
         toggleListenBtn = findViewById(R.id.toggleListenBtn)
+        toggleOverlayBtn = findViewById(R.id.toggleOverlayBtn)
+        linkScreenPptBtn = findViewById(R.id.linkScreenPptBtn)
         micLevelBar = findViewById(R.id.micLevelBar)
         listenDetailText = findViewById(R.id.listenDetailText)
+        anchorsHeaderLabel = findViewById(R.id.anchorsHeaderLabel)
+        anchorsEmptyText = findViewById(R.id.anchorsEmptyText)
+        anchorsListLayout = findViewById(R.id.anchorsListLayout)
         transcriptTextView = findViewById(R.id.transcriptTextView)
         manualNoteInput = findViewById(R.id.manualNoteInput)
         alertCountLabel = findViewById(R.id.alertCountLabel)
@@ -157,9 +269,11 @@ class MainActivity : AppCompatActivity() {
         cfgBaseUrlInput = findViewById(R.id.cfgBaseUrlInput)
         cfgChatModelInput = findViewById(R.id.cfgChatModelInput)
         cfgAsrModelInput = findViewById(R.id.cfgAsrModelInput)
+        cfgVisionModelInput = findViewById(R.id.cfgVisionModelInput)
         configFeedbackText = findViewById(R.id.configFeedbackText)
         cfgKeywordsInput = findViewById(R.id.cfgKeywordsInput)
         cfgVibrateSwitch = findViewById(R.id.cfgVibrateSwitch)
+        cfgAutoPptSwitch = findViewById(R.id.cfgAutoPptSwitch)
 
         navListenBtn = findViewById(R.id.navListenBtn)
         navArchiveBtn = findViewById(R.id.navArchiveBtn)
@@ -203,6 +317,40 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        toggleOverlayBtn.setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                toast("请开启「显示在其他应用上层」以边看 PPT 边录音")
+                val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                overlayPermLauncher.launch(i)
+            } else {
+                sendServiceAction(ListenForegroundService.ACTION_TOGGLE_OVERLAY)
+            }
+        }
+
+        linkScreenPptBtn.setOnClickListener {
+            if (LiveState.isScreenCaptureActive.value) {
+                sendServiceAction(ListenForegroundService.ACTION_STOP_PROJECTION)
+                toast("已关闭屏幕 PPT 联动")
+                return@setOnClickListener
+            }
+            if (!Settings.canDrawOverlays(this)) {
+                toast("建议先允许悬浮窗权限，再联动屏幕 PPT")
+                val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                overlayPermLauncher.launch(i)
+                return@setOnClickListener
+            }
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+        }
+
+        findViewById<MaterialButton>(R.id.capturePhotoBtn).setOnClickListener {
+            launchCameraCapture()
+        }
+
+        findViewById<MaterialButton>(R.id.pickImageBtn).setOnClickListener {
+            pickImageLauncher.launch("image/*")
+        }
+
         findViewById<MaterialButton>(R.id.importAudioBtn).setOnClickListener {
             currentConfig = repo.loadConfig()
             if (currentConfig.apiKey.isBlank()) {
@@ -218,6 +366,7 @@ class MainActivity : AppCompatActivity() {
                 stopListenService()
             }
             LiveState.skippedSilenceCount.value = 0
+            LiveState.elapsedSec.value = 0
             LiveState.activeBannerAlert.value = null
             LiveState.currentSession.value = LiveState.createBlankSession()
             toast("已新建空白课堂")
@@ -239,8 +388,8 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("课堂考点总结", sum))
-            toast("考点总结已复制")
+            cm.setPrimaryClip(ClipData.newPlainText("课堂重点总结", sum))
+            toast("重点总结已复制")
         }
 
         findViewById<MaterialButton>(R.id.shareSummaryBtn).setOnClickListener {
@@ -259,6 +408,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.presetTurboBtn).setOnClickListener { cfgChatModelInput.setText("qwen-turbo") }
         findViewById<MaterialButton>(R.id.presetPlusBtn).setOnClickListener { cfgChatModelInput.setText("qwen-plus") }
         findViewById<MaterialButton>(R.id.presetMaxBtn).setOnClickListener { cfgChatModelInput.setText("qwen-max") }
+        findViewById<MaterialButton>(R.id.presetVlPlusBtn).setOnClickListener { cfgVisionModelInput.setText("qwen-vl-plus") }
+        findViewById<MaterialButton>(R.id.presetVlMaxBtn).setOnClickListener { cfgVisionModelInput.setText("qwen-vl-max") }
 
         findViewById<MaterialButton>(R.id.chunk8Btn).setOnClickListener { selectedChunkSec = 8; refreshChunkButtons() }
         findViewById<MaterialButton>(R.id.chunk12Btn).setOnClickListener { selectedChunkSec = 12; refreshChunkButtons() }
@@ -325,6 +476,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
+            combine(LiveState.isOverlayActive, LiveState.isScreenCaptureActive) { overlay, screen ->
+                overlay to screen
+            }.collect { (overlay, screen) ->
+                toggleOverlayBtn.text = if (overlay) "🪟 关闭悬浮窗" else "🪟 悬浮窗"
+                linkScreenPptBtn.text = if (screen) "🖥️ PPT联动中" else "🖥️ 联动屏幕PPT"
+            }
+        }
+
+        lifecycleScope.launch {
             LiveState.micLevel.collect { lvl ->
                 micLevelBar.progress = lvl
             }
@@ -382,7 +542,8 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(this, if (snap.listening) R.color.red else R.color.ink)
         )
 
-        metaStatsText.text = "已记录 ${snap.session.segments.size} 段 · 跳过 ${snap.skipped} 段静音"
+        metaStatsText.text =
+            "已录 ${snap.session.segments.size} 段 · 锚定 ${snap.session.anchors.size} 处 · 跳过 ${snap.skipped} 段静音"
         listenDetailText.text = snap.statusText
 
         toggleListenBtn.text = if (snap.listening) "⏹ 停止听课" else "🎙️ 开始锁屏听课"
@@ -390,6 +551,8 @@ class MainActivity : AppCompatActivity() {
             this,
             if (snap.listening) R.color.red else R.color.primary
         )
+
+        renderAnchorsList(snap.session.anchors)
 
         if (snap.session.segments.isEmpty()) {
             transcriptTextView.text = "点击「开始锁屏听课」或导入短录音，字幕会实时显示在这里。"
@@ -437,6 +600,189 @@ class MainActivity : AppCompatActivity() {
         summaryOutputText.text = snap.session.summary.ifBlank {
             "课后点击上方按钮，自动提炼核心知识点、作业截止时间与 3 分钟复盘清单。"
         }
+    }
+
+    private fun renderAnchorsList(anchors: List<VisualAnchor>) {
+        anchorsHeaderLabel.text = "🖼️ 音-图-PPT 锚定时间轴（${anchors.size}）"
+        val key = anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
+        if (key == renderedAnchorsKey) return
+        renderedAnchorsKey = key
+
+        anchorsListLayout.removeAllViews()
+        if (anchors.isEmpty()) {
+            anchorsEmptyText.visibility = View.VISIBLE
+            return
+        }
+        anchorsEmptyText.visibility = View.GONE
+
+        for (anc in anchors) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#F8FAFC"))
+                setPadding(24, 20, 24, 20)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = 18
+                layoutParams = lp
+            }
+
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+
+            if (anc.imagePath.isNotBlank() && File(anc.imagePath).exists()) {
+                val thumbBmp = decodeSampledBitmap(anc.imagePath, maxSide = 320)
+                if (thumbBmp != null) {
+                    val iv = ImageView(this).apply {
+                        setImageBitmap(thumbBmp)
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        val ilp = LinearLayout.LayoutParams(190, 140)
+                        ilp.marginEnd = 20
+                        layoutParams = ilp
+                    }
+                    top.addView(iv)
+                }
+            }
+
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            infoCol.addView(TextView(this).apply {
+                text = "${CoreLogic.anchorKindLabel(anc.kind)} · ${anc.timeLabel}"
+                textSize = 13.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.primary))
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            infoCol.addView(TextView(this).apply {
+                text = if (anc.caption.isNotBlank()) anc.caption else "（待 AI 识图：点下方「识图」或总结时自动识别）"
+                textSize = 12.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.ink))
+                setPadding(0, 6, 0, 0)
+            })
+            top.addView(infoCol)
+            row.addView(top)
+
+            if (anc.linkedTranscript.isNotBlank()) {
+                row.addView(TextView(this).apply {
+                    text = "🎙️ 关联讲解：${anc.linkedTranscript}"
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+                    setPadding(0, 10, 0, 0)
+                })
+            }
+
+            val btnBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 10, 0, 0)
+            }
+            if (anc.imagePath.isNotBlank()) {
+                val ocrBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = if (anc.caption.isBlank()) "🔍 AI识图" else "🔄 重新识图"
+                    textSize = 11.5f
+                    setOnClickListener { analyzeAnchorManually(anc) }
+                }
+                btnBar.addView(ocrBtn)
+                btnBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(14, 1) })
+            }
+            val delBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "移除"
+                textSize = 11.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.red))
+                setOnClickListener {
+                    val cur = LiveState.currentSession.value
+                    val next = cur.copy(anchors = cur.anchors.filter { it.id != anc.id })
+                    LiveState.currentSession.value = repo.upsertSession(next)
+                }
+            }
+            btnBar.addView(delBtn)
+            row.addView(btnBar)
+
+            anchorsListLayout.addView(row)
+        }
+    }
+
+    private fun launchCameraCapture() {
+        val rawFile = File(cacheDir, "cam_${System.currentTimeMillis()}.jpg")
+        pendingCameraFile = rawFile
+        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", rawFile)
+        takePictureLauncher.launch(uri)
+    }
+
+    private fun attachVisualAnchor(imageFile: File, kind: String) {
+        val cur = LiveState.currentSession.value
+        val timeSec = if (LiveState.isListening.value) {
+            LiveState.elapsedSec.value
+        } else {
+            cur.segments.lastOrNull()?.timeSec ?: 0
+        }
+        val label = CoreLogic.formatClock(timeSec)
+        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        val anchor = VisualAnchor(
+            id = "anc-${System.currentTimeMillis()}",
+            timeSec = timeSec,
+            timeLabel = label,
+            kind = kind,
+            imagePath = imageFile.absolutePath,
+            caption = "",
+            linkedTranscript = linked
+        )
+        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
+        LiveState.currentSession.value = saved
+        LiveState.latestCaption.value = "✓ 已绑定${CoreLogic.anchorKindLabel(kind)} @ $label"
+        toast("已锚定至 $label")
+        analyzeAnchorManually(anchor, silentWhenNoKey = true)
+    }
+
+    private fun analyzeAnchorManually(anchor: VisualAnchor, silentWhenNoKey: Boolean = false) {
+        currentConfig = repo.loadConfig()
+        if (currentConfig.apiKey.isBlank()) {
+            if (!silentWhenNoKey) {
+                toast("请先在「设置」页配置阿里云 API Key")
+                switchTab("settings")
+            }
+            return
+        }
+        val f = File(anchor.imagePath)
+        if (!f.exists()) {
+            toast("图片文件不存在")
+            return
+        }
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                DashScopeClient.analyzeImage(currentConfig, f.readBytes(), anchor.kind)
+            }
+            res.onSuccess { caption ->
+                if (caption.isNotBlank()) {
+                    val cur = LiveState.currentSession.value
+                    val updated = cur.anchors.map {
+                        if (it.id == anchor.id) it.copy(caption = caption) else it
+                    }
+                    LiveState.currentSession.value = repo.upsertSession(cur.copy(anchors = updated))
+                    if (!silentWhenNoKey) toast("识图完成")
+                }
+            }.onFailure { err ->
+                if (!silentWhenNoKey) toast("识图失败：${err.message}")
+            }
+        }
+    }
+
+    private fun decodeSampledBitmap(path: String, maxSide: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, opts)
+        val longest = maxOf(opts.outWidth, opts.outHeight)
+        var sample = 1
+        while (longest / sample > maxSide) {
+            sample *= 2
+        }
+        return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    private fun sendServiceAction(action: String) {
+        val intent = Intent(this, ListenForegroundService::class.java).apply { this.action = action }
+        startService(intent)
     }
 
     private fun switchTab(tab: String) {
@@ -489,21 +835,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopListenService() {
-        val intent = Intent(this, ListenForegroundService::class.java).apply {
-            action = ListenForegroundService.ACTION_STOP
-        }
-        startService(intent)
+        sendServiceAction(ListenForegroundService.ACTION_STOP)
         repo.upsertSession(LiveState.currentSession.value)
     }
 
     private fun appendManualSegment(text: String) {
         currentConfig = repo.loadConfig()
         val cur = LiveState.currentSession.value
-        val sec = cur.segments.size * currentConfig.chunkSec
+        val sec = if (LiveState.isListening.value) LiveState.elapsedSec.value else cur.segments.size * currentConfig.chunkSec
         val label = CoreLogic.formatClock(sec)
         val hits = CoreLogic.matchKeywords(text, currentConfig.keywords)
         val seg = TranscriptSegment("seg-${System.currentTimeMillis()}", sec, label, text, hits)
         val nextSegs = cur.segments + seg
+        val nextAnchors = cur.anchors.map { anc ->
+            if (kotlin.math.abs(sec - anc.timeSec) <= 35) {
+                anc.copy(linkedTranscript = CoreLogic.findSurroundingTranscript(nextSegs, anc.timeSec))
+            } else {
+                anc
+            }
+        }
         val nextAlerts = if (hits.isNotEmpty()) {
             val alert = AlertHit("alt-${System.currentTimeMillis()}", sec, label, hits, text)
             LiveState.activeBannerAlert.value = alert
@@ -512,7 +862,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             cur.alerts
         }
-        val saved = repo.upsertSession(cur.copy(segments = nextSegs, alerts = nextAlerts))
+        LiveState.latestCaption.value = "[$label] $text"
+        val saved = repo.upsertSession(cur.copy(segments = nextSegs, alerts = nextAlerts, anchors = nextAnchors))
         LiveState.currentSession.value = saved
     }
 
@@ -555,29 +906,49 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val cur = LiveState.currentSession.value
+        var cur = LiveState.currentSession.value
         val transcript = cur.segments.joinToString("\n") { "[${it.timeLabel}] ${it.text}" }
         val extra = extraNotesInput.text.toString().trim()
-        if (transcript.isBlank() && extra.isBlank()) {
-            toast("请先录制课堂语音，或在上方粘贴 PPT 文字")
+        if (transcript.isBlank() && extra.isBlank() && cur.anchors.isEmpty()) {
+            toast("请先录制语音、截取 PPT 或上传板书照片")
             return
         }
 
         summarizeBtn.isEnabled = false
-        summarizeBtn.text = "⏳ 阿里云正在生成总结..."
+        summarizeBtn.text = "⏳ 正在识别画面并融合总结..."
 
         lifecycleScope.launch {
+            val enrichedAnchors = withContext(Dispatchers.IO) {
+                var pendingVisionCount = 0
+                cur.anchors.map { anc ->
+                    if (anc.imagePath.isNotBlank() && anc.caption.isBlank() && pendingVisionCount < 6) {
+                        val f = File(anc.imagePath)
+                        if (f.exists()) {
+                            pendingVisionCount++
+                            val cap = DashScopeClient.analyzeImage(currentConfig, f.readBytes(), anc.kind).getOrNull()
+                            if (!cap.isNullOrBlank()) anc.copy(caption = cap) else anc
+                        } else {
+                            anc
+                        }
+                    } else {
+                        anc
+                    }
+                }
+            }
+            cur = cur.copy(anchors = enrichedAnchors, extraNotes = extra)
+
             val res = withContext(Dispatchers.IO) {
-                DashScopeClient.summarizeClass(currentConfig, cur.courseTitle, transcript, extra)
+                DashScopeClient.summarizeClass(currentConfig, cur.courseTitle, transcript, extra, enrichedAnchors)
             }
             summarizeBtn.isEnabled = true
-            summarizeBtn.text = "✨ 一键生成重点总结（阿里云）"
+            summarizeBtn.text = "✨ 一键融合总结（音 + 图 + PPT）"
 
             res.onSuccess { summary ->
-                val saved = repo.upsertSession(cur.copy(extraNotes = extra, summary = summary))
+                val saved = repo.upsertSession(cur.copy(summary = summary))
                 LiveState.currentSession.value = saved
-                toast("重点总结已生成")
+                toast("音-图-PPT 融合总结已生成")
             }.onFailure { err ->
+                LiveState.currentSession.value = repo.upsertSession(cur)
                 toast("生成总结失败：${err.message}")
             }
         }
@@ -619,7 +990,7 @@ class MainActivity : AppCompatActivity() {
             }
             val metaTv = TextView(this).apply {
                 val datePart = session.updatedAt.take(16).replace('T', ' ')
-                text = "$datePart · ${session.segments.size} 段字幕 · ${session.alerts.size} 次提醒" +
+                text = "$datePart · ${session.segments.size} 段字幕 · ${session.anchors.size} 处图/PPT" +
                     if (session.summary.isNotBlank()) " · 已生成总结" else ""
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
@@ -686,8 +1057,10 @@ class MainActivity : AppCompatActivity() {
         cfgBaseUrlInput.setText(currentConfig.baseUrl)
         cfgChatModelInput.setText(currentConfig.chatModel)
         cfgAsrModelInput.setText(currentConfig.asrModel)
+        cfgVisionModelInput.setText(currentConfig.visionModel)
         cfgKeywordsInput.setText(currentConfig.keywords.joinToString(", "))
         cfgVibrateSwitch.isChecked = currentConfig.vibrate
+        cfgAutoPptSwitch.isChecked = currentConfig.autoCapturePpt
         refreshChunkButtons()
     }
 
@@ -698,10 +1071,12 @@ class MainActivity : AppCompatActivity() {
             baseUrl = cfgBaseUrlInput.text.toString().trim().ifEmpty { CoreLogic.DEFAULT_BASE_URL },
             chatModel = cfgChatModelInput.text.toString().trim().ifEmpty { CoreLogic.DEFAULT_CHAT_MODEL },
             asrModel = cfgAsrModelInput.text.toString().trim().ifEmpty { CoreLogic.DEFAULT_ASR_MODEL },
+            visionModel = cfgVisionModelInput.text.toString().trim().ifEmpty { CoreLogic.DEFAULT_VISION_MODEL },
             chunkSec = selectedChunkSec,
             vadThreshold = currentConfig.vadThreshold,
             keywords = kws.ifEmpty { CoreLogic.DEFAULT_KEYWORDS },
-            vibrate = cfgVibrateSwitch.isChecked
+            vibrate = cfgVibrateSwitch.isChecked,
+            autoCapturePpt = cfgAutoPptSwitch.isChecked
         )
     }
 
