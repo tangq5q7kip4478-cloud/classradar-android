@@ -619,7 +619,6 @@ class MainActivity : AppCompatActivity() {
         recordButton.text = if (snap.listening) "停止听课" else "开始听课"
         micLevelBar.visibility = if (snap.listening) View.VISIBLE else View.GONE
 
-        knowledgeMap.setListening(snap.listening)
         renderKnowledgeMap(snap.session)
         subTabAnchorsBtn.text = "图/PPT (${snap.session.anchors.size})"
         renderAnchorsList(snap.session.anchors)
@@ -683,9 +682,9 @@ class MainActivity : AppCompatActivity() {
         topicSession = session
         val topics = ClassroomTopics.forSession(session)
         knowledgeSourceText.text = if (topics.isEmpty()) {
-            "概率论示例 · 点按星图节点查看"
+            "概率论示例 · 点按知识点查看"
         } else {
-            "本节星图（${topics.size} 节点）· 点按查看详情"
+            "本节复盘 · 点按知识点查看来源"
         }
         val items = topics.ifEmpty { ClassroomTopics.examples }
         if (items == displayedTopics) return
