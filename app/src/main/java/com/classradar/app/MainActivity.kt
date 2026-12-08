@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -40,7 +41,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.lifecycleScope
+import com.classradar.app.core.ClassroomTopics
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
@@ -72,6 +75,8 @@ class MainActivity : AppCompatActivity() {
     private var isSyncingFields = false
     private var pendingCameraFile: File? = null
     private var renderedAnchorsKey = ""
+    private var topicSession: ClassSession? = null
+    private var displayedTopics = emptyList<ClassroomTopics.Topic>()
 
     private lateinit var courseTitleInput: EditText
     private lateinit var listenStatusPill: TextView
@@ -85,15 +90,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabSettingsScroll: ScrollView
 
     private lateinit var heroTimerText: TextView
-    private lateinit var recordButton: LinearLayout
-    private lateinit var recordButtonIcon: TextView
-    private lateinit var recordButtonLabel: TextView
-    private lateinit var tileOverlay: LinearLayout
-    private lateinit var tileOverlayLabel: TextView
-    private lateinit var tileOverlaySub: TextView
-    private lateinit var tileScreenPpt: LinearLayout
-    private lateinit var tileScreenPptLabel: TextView
-    private lateinit var tileScreenPptSub: TextView
+    private lateinit var recordButton: MaterialButton
+    private lateinit var tileOverlay: Button
+    private lateinit var tileScreenPpt: Button
+    private lateinit var knowledgeMap: KnowledgeMapView
+    private lateinit var knowledgeSourceText: TextView
     private lateinit var micLevelBar: ProgressBar
     private lateinit var listenDetailText: TextView
 
@@ -271,14 +272,10 @@ class MainActivity : AppCompatActivity() {
 
         heroTimerText = findViewById(R.id.heroTimerText)
         recordButton = findViewById(R.id.recordButton)
-        recordButtonIcon = findViewById(R.id.recordButtonIcon)
-        recordButtonLabel = findViewById(R.id.recordButtonLabel)
         tileOverlay = findViewById(R.id.tileOverlay)
-        tileOverlayLabel = findViewById(R.id.tileOverlayLabel)
-        tileOverlaySub = findViewById(R.id.tileOverlaySub)
         tileScreenPpt = findViewById(R.id.tileScreenPpt)
-        tileScreenPptLabel = findViewById(R.id.tileScreenPptLabel)
-        tileScreenPptSub = findViewById(R.id.tileScreenPptSub)
+        knowledgeMap = findViewById(R.id.knowledgeMap)
+        knowledgeSourceText = findViewById(R.id.knowledgeSourceText)
         micLevelBar = findViewById(R.id.micLevelBar)
         listenDetailText = findViewById(R.id.listenDetailText)
 
@@ -394,21 +391,22 @@ class MainActivity : AppCompatActivity() {
             screenCaptureLauncher.launch(captureIntent)
         }
 
-        findViewById<LinearLayout>(R.id.tileCamera).setOnClickListener {
+        findViewById<Button>(R.id.tileCamera).setOnClickListener {
             launchCameraCapture()
         }
 
-        findViewById<LinearLayout>(R.id.tileImport).setOnClickListener {
+        findViewById<Button>(R.id.tileImport).setOnClickListener {
             showImportPickerDialog()
         }
 
-        findViewById<TextView>(R.id.newSessionBtn).setOnClickListener {
+        findViewById<Button>(R.id.newSessionBtn).setOnClickListener {
             if (LiveState.isListening.value) {
                 stopListenService()
             }
             LiveState.skippedSilenceCount.value = 0
             LiveState.elapsedSec.value = 0
             LiveState.activeBannerAlert.value = null
+            courseTitleInput.clearFocus()
             LiveState.currentSession.value = LiveState.createBlankSession()
             toast("已新建空白课堂")
         }
@@ -502,7 +500,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showImportPickerDialog() {
-        val options = arrayOf("🖼️ 从相册选图（绑定PPT/板书）", "🎙️ 导入短录音转写（≤ 7 MB）")
+        val options = arrayOf("从相册选择课件或板书", "导入短录音转写（≤ 7 MB）")
         AlertDialog.Builder(this)
             .setTitle("选择导入类型")
             .setItems(options) { _, which ->
@@ -540,23 +538,10 @@ class MainActivity : AppCompatActivity() {
             combine(LiveState.isOverlayActive, LiveState.isScreenCaptureActive) { overlay, screen ->
                 overlay to screen
             }.collect { (overlay, screen) ->
-                tileOverlay.setBackgroundResource(if (overlay) R.drawable.bg_tile_active else 0)
-                tileOverlayLabel.setTextColor(
-                    ContextCompat.getColor(this@MainActivity, if (overlay) R.color.primary else R.color.ink)
-                )
-                tileOverlaySub.text = if (overlay) "已开启" else "未开启"
-                tileOverlaySub.setTextColor(
-                    ContextCompat.getColor(this@MainActivity, if (overlay) R.color.primary else R.color.muted)
-                )
-
-                tileScreenPpt.setBackgroundResource(if (screen) R.drawable.bg_tile_active else 0)
-                tileScreenPptLabel.setTextColor(
-                    ContextCompat.getColor(this@MainActivity, if (screen) R.color.primary else R.color.ink)
-                )
-                tileScreenPptSub.text = if (screen) "已联动" else "未联动"
-                tileScreenPptSub.setTextColor(
-                    ContextCompat.getColor(this@MainActivity, if (screen) R.color.primary else R.color.muted)
-                )
+                tileOverlay.isActivated = overlay
+                ViewCompat.setStateDescription(tileOverlay, if (overlay) "已开启" else "未开启")
+                tileScreenPpt.isActivated = screen
+                ViewCompat.setStateDescription(tileScreenPpt, if (screen) "已联动" else "未联动")
             }
         }
 
@@ -577,7 +562,7 @@ class MainActivity : AppCompatActivity() {
                 if (alert == null) {
                     alertBanner.visibility = View.GONE
                 } else {
-                    alertBannerTitle.text = "⚠️ 命中关键词：${alert.keywords.joinToString(" / ")}"
+                    alertBannerTitle.text = "命中关键词：${alert.keywords.joinToString(" / ")}"
                     alertBannerSnippet.text = alert.snippet
                     alertBanner.visibility = View.VISIBLE
                 }
@@ -613,25 +598,28 @@ class MainActivity : AppCompatActivity() {
         isSyncingFields = false
 
         listenStatusPill.text = when {
-            snap.listening -> "● 录音中"
+            snap.listening -> "录音中"
             snap.pending > 0 -> "转写中"
             else -> "待机"
         }
         listenStatusPill.setBackgroundResource(
-            if (snap.listening) R.drawable.bg_pill_live_glass else R.drawable.bg_pill_glass
+            if (snap.listening) R.drawable.bg_home_live_badge else R.drawable.bg_home_badge
         )
-        listenStatusPill.setTextColor(Color.WHITE)
+        listenStatusPill.setTextColor(getColor(if (snap.listening) R.color.red else R.color.home_primary))
 
-        metaStatsText.text =
-            "${snap.session.segments.size} 段字幕 · ${snap.session.anchors.size} 处图/PPT · 静音跳过 ${snap.skipped}"
+        val stats = "${snap.session.segments.size} 段字幕 · ${snap.session.anchors.size} 处图/PPT"
+        metaStatsText.text = if (snap.skipped > 0) "$stats · 跳过 ${snap.skipped} 段静音" else stats
         listenDetailText.text = snap.statusText
+            .replace("准备就绪 · 支持息屏后台持续收音", "支持息屏后台收音")
 
-        recordButton.setBackgroundResource(
-            if (snap.listening) R.drawable.bg_record_live else R.drawable.bg_record_idle
+        recordButton.backgroundTintList = ColorStateList.valueOf(
+            getColor(if (snap.listening) R.color.red else R.color.home_primary)
         )
-        recordButtonIcon.text = if (snap.listening) "⏹" else "🎙️"
-        recordButtonLabel.text = if (snap.listening) "停止听课" else "开始听课"
+        recordButton.setIconResource(if (snap.listening) R.drawable.ic_home_stop else R.drawable.ic_home_mic)
+        recordButton.text = if (snap.listening) "停止听课" else "开始听课"
+        micLevelBar.visibility = if (snap.listening) View.VISIBLE else View.GONE
 
+        renderKnowledgeMap(snap.session)
         subTabAnchorsBtn.text = "图/PPT (${snap.session.anchors.size})"
         renderAnchorsList(snap.session.anchors)
 
@@ -678,7 +666,7 @@ class MainActivity : AppCompatActivity() {
             alertsCard.visibility = View.GONE
         } else {
             alertsCard.visibility = View.VISIBLE
-            alertCountLabel.text = "⚠️ 本节提醒命中（${snap.session.alerts.size}）"
+            alertCountLabel.text = "本节提醒命中（${snap.session.alerts.size}）"
             alertsListText.text = snap.session.alerts.joinToString("\n\n") { a ->
                 "[${a.timeLabel}] 命中：${a.keywords.joinToString(" / ")}\n${a.snippet}"
             }
@@ -686,6 +674,28 @@ class MainActivity : AppCompatActivity() {
 
         summaryOutputText.text = snap.session.summary.ifBlank {
             "课后点击上方按钮，自动提炼核心知识点、作业截止时间与 3 分钟复盘清单。"
+        }
+    }
+
+    private fun renderKnowledgeMap(session: ClassSession) {
+        if (topicSession === session) return
+        topicSession = session
+        val topics = ClassroomTopics.forSession(session)
+        knowledgeSourceText.text = if (topics.isEmpty()) {
+            "概率论示例 · 点按知识点查看"
+        } else {
+            "本节复盘 · 点按知识点查看来源"
+        }
+        val items = topics.ifEmpty { ClassroomTopics.examples }
+        if (items == displayedTopics) return
+        displayedTopics = items
+        knowledgeMap.setTopics(items.map { it.title }) { index ->
+            val topic = items[index]
+            AlertDialog.Builder(this)
+                .setTitle(topic.title)
+                .setMessage("${topic.detail}\n\n来源 · ${topic.source}")
+                .setPositiveButton("关闭", null)
+                .show()
         }
     }
 
@@ -880,7 +890,7 @@ class MainActivity : AppCompatActivity() {
         subPanelSummary.visibility = if (sub == "summary") View.VISIBLE else View.GONE
 
         val primaryColor = ContextCompat.getColor(this, R.color.primary)
-        val mutedColor = ContextCompat.getColor(this, R.color.muted)
+        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
         val map = mapOf(
             "transcript" to subTabTranscriptBtn,
             "anchors" to subTabAnchorsBtn,
@@ -899,19 +909,9 @@ class MainActivity : AppCompatActivity() {
         tabArchiveContainer.visibility = if (tab == "archive") View.VISIBLE else View.GONE
         tabSettingsScroll.visibility = if (tab == "settings") View.VISIBLE else View.GONE
 
-        val primaryColor = ContextCompat.getColor(this, R.color.primary)
-        val mutedColor = ContextCompat.getColor(this, R.color.muted)
-        val navMap = mapOf(
-            "listen" to navListenBtn,
-            "archive" to navArchiveBtn,
-            "settings" to navSettingsBtn
-        )
-        navMap.forEach { (key, btn) ->
-            val selected = key == tab
-            btn.setBackgroundResource(if (selected) R.drawable.bg_nav_active else 0)
-            btn.setTextColor(if (selected) primaryColor else mutedColor)
-            btn.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
+        navListenBtn.isSelected = tab == "listen"
+        navArchiveBtn.isSelected = tab == "archive"
+        navSettingsBtn.isSelected = tab == "settings"
 
         if (tab == "archive") renderArchiveList()
         if (tab == "settings") loadSettingsIntoViews()

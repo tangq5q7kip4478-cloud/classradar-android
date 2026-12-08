@@ -3,95 +3,63 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg"
+    android:background="@drawable/bg_home_canvas"
+    android:focusableInTouchMode="true"
     android:orientation="vertical">
 
-    <!-- Branded Gradient Top Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_header_gradient"
-        android:elevation="4dp"
-        android:orientation="vertical"
-        android:paddingStart="16dp"
-        android:paddingTop="12dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="14dp">
+        android:background="@color/home_chrome"
+        android:gravity="center_vertical"
+        android:minHeight="60dp"
+        android:orientation="horizontal"
+        android:paddingStart="18dp"
+        android:paddingEnd="14dp">
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <ImageView
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_home_brand"
+            android:importantForAccessibility="no"
+            android:padding="6dp"
+            android:src="@drawable/ic_home_radar"
+            app:tint="@color/surface" />
+
+        <TextView
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="课堂雷达"
-                android:textColor="@color/surface"
-                android:textSize="17sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/listenStatusPill"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill_glass"
-                android:paddingStart="10dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
-                android:text="待机"
-                android:textColor="@color/surface"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/newSessionBtn"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:paddingStart="10dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
-                android:text="＋ 新建"
-                android:textColor="@color/surface"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <EditText
-            android:id="@+id/courseTitleInput"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_glass_input"
-            android:hint="输入课程名称"
-            android:imeOptions="actionDone"
-            android:inputType="text"
-            android:maxLines="1"
-            android:paddingStart="12dp"
-            android:paddingTop="9dp"
-            android:paddingEnd="12dp"
-            android:paddingBottom="9dp"
-            android:textColor="@color/surface"
-            android:textColorHint="@color/white_70"
-            android:textSize="14.5sp"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:text="课堂雷达"
+            android:textColor="@color/home_ink"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/metaStatsText"
-            android:layout_width="match_parent"
+            android:id="@+id/listenStatusPill"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="7dp"
-            android:text="0 段字幕 · 0 处图/PPT · 静音跳过 0"
-            android:textColor="@color/white_80"
-            android:textSize="11.5sp" />
+            android:background="@drawable/bg_home_badge"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp"
+            android:text="待机"
+            android:textColor="@color/home_primary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/newSessionBtn"
+            style="@style/Widget.ClassRadar.EdgeButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:drawableStart="@drawable/ic_home_plus"
+            android:minHeight="48dp"
+            android:paddingHorizontal="7dp"
+            android:text="新建"
+            android:textColor="@color/home_primary"
+            android:textSize="13sp" />
     </LinearLayout>
 
     <!-- Sticky Alert Banner -->
@@ -118,7 +86,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="⚠️ 命中关键词"
+                android:text="命中关键词"
                 android:textColor="#92400E"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -155,278 +123,213 @@
             android:id="@+id/tabListenScroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:fillViewport="true">
+            android:fillViewport="true"
+            android:scrollbars="none">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="14dp">
+                android:padding="18dp">
 
-                <!-- Centered Hero Record Card -->
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:text="课堂难点"
+                    android:textColor="@color/home_ink"
+                    android:textSize="30sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/knowledgeSourceText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="概率论示例 · 点按知识点查看"
+                    android:textColor="@color/home_muted"
+                    android:textSize="13sp" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_card"
-                    android:elevation="2dp"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical"
-                    android:paddingStart="16dp"
-                    android:paddingTop="18dp"
-                    android:paddingEnd="16dp"
-                    android:paddingBottom="18dp">
+                    android:layout_marginTop="6dp"
+                    android:layout_marginBottom="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/heroTimerText"
-                        android:layout_width="wrap_content"
+                    <com.classradar.app.KnowledgeMapView
+                        android:id="@+id/knowledgeMap"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="0.04"
-                        android:text="00:00"
-                        android:textColor="@color/ink"
-                        android:textSize="40sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/listenDetailText"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center"
-                        android:text="准备就绪 · 支持息屏后台持续收音"
-                        android:textColor="@color/muted"
-                        android:textSize="12.5sp" />
+                        android:layout_weight="1"
+                        android:minHeight="276dp" />
 
                     <LinearLayout
-                        android:id="@+id/recordButton"
-                        android:layout_width="88dp"
-                        android:layout_height="88dp"
-                        android:layout_marginTop="14dp"
-                        android:background="@drawable/bg_record_idle"
-                        android:clickable="true"
-                        android:elevation="4dp"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical">
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="7dp"
+                        android:background="@drawable/bg_home_rail"
+                        android:orientation="vertical"
+                        android:padding="4dp">
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/tileOverlay"
+                            style="@style/Widget.ClassRadar.EdgeButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:drawableTop="@drawable/ic_home_overlay"
+                            android:minWidth="56dp"
+                            android:paddingHorizontal="4dp"
+                            android:text="悬浮窗" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/tileScreenPpt"
+                            style="@style/Widget.ClassRadar.EdgeButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:drawableTop="@drawable/ic_home_screen"
+                            android:paddingHorizontal="4dp"
+                            android:text="屏幕 PPT" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/tileCamera"
+                            style="@style/Widget.ClassRadar.EdgeButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:drawableTop="@drawable/ic_home_camera"
+                            android:paddingHorizontal="4dp"
+                            android:text="拍板书" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/tileImport"
+                            style="@style/Widget.ClassRadar.EdgeButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:drawableTop="@drawable/ic_home_import"
+                            android:paddingHorizontal="4dp"
+                            android:text="导入" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_home_card"
+                    android:orientation="vertical"
+                    android:paddingStart="14dp"
+                    android:paddingTop="12dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
                         <TextView
-                            android:id="@+id/recordButtonIcon"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:text="🎙️"
-                            android:textColor="@color/surface"
-                            android:textSize="22sp" />
+                            android:layout_weight="1"
+                            android:text="本节课堂"
+                            android:textColor="@color/home_ink"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
 
                         <TextView
-                            android:id="@+id/recordButtonLabel"
+                            android:id="@+id/heroTimerText"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
+                            android:background="@drawable/bg_home_badge"
+                            android:drawablePadding="5dp"
+                            android:drawableStart="@drawable/ic_home_clock"
+                            android:fontFamily="monospace"
+                            android:gravity="center_vertical"
+                            android:paddingHorizontal="9dp"
+                            android:paddingVertical="5dp"
+                            android:text="00:00"
+                            android:textColor="@color/home_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/courseTitleInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="9dp"
+                        android:background="@drawable/bg_home_field"
+                        android:hint="输入课程名称"
+                        android:imeOptions="actionDone"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="11dp"
+                        android:paddingVertical="7dp"
+                        android:textColor="@color/home_ink"
+                        android:textColorHint="@color/home_muted"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/metaStatsText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="9dp"
+                        android:text="0 段字幕 · 0 处图/PPT"
+                        android:textColor="@color/home_muted"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/listenDetailText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:text="支持息屏收音"
+                            android:textColor="@color/home_muted"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/recordButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="48dp"
+                            android:paddingHorizontal="14dp"
                             android:text="开始听课"
                             android:textColor="@color/surface"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/home_primary"
+                            app:cornerRadius="16dp"
+                            app:icon="@drawable/ic_home_mic"
+                            app:iconGravity="textStart"
+                            app:iconPadding="7dp"
+                            app:iconSize="18dp"
+                            app:iconTint="@color/surface" />
                     </LinearLayout>
 
                     <ProgressBar
                         android:id="@+id/micLevelBar"
                         style="?android:attr/progressBarStyleHorizontal"
-                        android:layout_width="140dp"
-                        android:layout_height="6dp"
-                        android:layout_marginTop="14dp"
+                        android:layout_width="match_parent"
+                        android:layout_height="4dp"
+                        android:layout_marginTop="8dp"
                         android:max="100"
                         android:progress="0"
-                        android:progressDrawable="@drawable/progress_mic" />
+                        android:progressTint="@color/home_primary"
+                        android:visibility="gone" />
                 </LinearLayout>
 
-                <!-- 4-Column Borderless Quick Tools Card -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_card"
-                    android:elevation="1dp"
-                    android:orientation="horizontal"
-                    android:padding="10dp">
-
-                    <LinearLayout
-                        android:id="@+id/tileOverlay"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="8dp">
-
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_icon_blue">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_gravity="center"
-                                android:text="🪟"
-                                android:textSize="18sp" />
-                        </FrameLayout>
-
-                        <TextView
-                            android:id="@+id/tileOverlayLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="悬浮窗"
-                            android:textColor="@color/ink"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tileOverlaySub"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="1dp"
-                            android:text="未开启"
-                            android:textColor="@color/muted"
-                            android:textSize="10.5sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/tileScreenPpt"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="8dp">
-
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_icon_violet">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_gravity="center"
-                                android:text="🖥️"
-                                android:textSize="18sp" />
-                        </FrameLayout>
-
-                        <TextView
-                            android:id="@+id/tileScreenPptLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="录屏PPT"
-                            android:textColor="@color/ink"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tileScreenPptSub"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="1dp"
-                            android:text="未联动"
-                            android:textColor="@color/muted"
-                            android:textSize="10.5sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/tileCamera"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="8dp">
-
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_icon_green">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_gravity="center"
-                                android:text="📷"
-                                android:textSize="18sp" />
-                        </FrameLayout>
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="拍板书"
-                            android:textColor="@color/ink"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="1dp"
-                            android:text="即时绑定"
-                            android:textColor="@color/muted"
-                            android:textSize="10.5sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/tileImport"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="8dp">
-
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_icon_amber">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_gravity="center"
-                                android:text="📂"
-                                android:textSize="18sp" />
-                        </FrameLayout>
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="导入"
-                            android:textColor="@color/ink"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="1dp"
-                            android:text="图文/音频"
-                            android:textColor="@color/muted"
-                            android:textSize="10.5sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- 3-Way Segmented Sub-tab Switch -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -498,7 +401,7 @@
                             android:id="@+id/alertCountLabel"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="⚠️ 本节提醒命中（0）"
+                            android:text="本节提醒命中（0）"
                             android:textColor="#92400E"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -563,11 +466,11 @@
                             android:paddingBottom="18dp"
                             android:visibility="visible">
 
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="🎙️"
-                                android:textSize="28sp" />
+                            <ImageView
+                                android:layout_width="26dp"
+                                android:layout_height="26dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_home_mic" />
 
                             <TextView
                                 android:layout_width="wrap_content"
@@ -583,7 +486,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
                                 android:gravity="center"
-                                android:text="点击上方圆形按钮开始听课，关键词将自动高亮提醒"
+                                android:text="点「开始听课」后，命中的关键词会自动高亮"
                                 android:textColor="@color/muted"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -664,11 +567,11 @@
                         android:paddingBottom="18dp"
                         android:visibility="visible">
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="🖼️"
-                            android:textSize="28sp" />
+                        <ImageView
+                            android:layout_width="26dp"
+                            android:layout_height="26dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_home_screen" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -737,12 +640,15 @@
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
                         android:layout_marginTop="10dp"
-                        android:backgroundTint="@color/indigo"
-                        android:text="✨ 一键融合总结（音 + 图 + PPT）"
+                        android:backgroundTint="@color/home_primary"
+                        android:text="生成课堂总结"
                         android:textColor="@color/surface"
                         android:textSize="14sp"
                         android:textStyle="bold"
-                        app:cornerRadius="12dp" />
+                        app:cornerRadius="12dp"
+                        app:icon="@drawable/ic_home_summarize"
+                        app:iconGravity="textStart"
+                        app:iconTint="@color/surface" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -756,8 +662,12 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="📋 复制总结"
-                            android:textSize="12sp" />
+                            android:text="复制总结"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp"
+                            app:icon="@drawable/ic_home_copy"
+                            app:iconGravity="textStart"
+                            app:iconTint="@color/home_primary" />
 
                         <View
                             android:layout_width="8dp"
@@ -769,8 +679,12 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="📤 导出分享"
-                            android:textSize="12sp" />
+                            android:text="导出分享"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp"
+                            app:icon="@drawable/ic_home_share"
+                            app:iconGravity="textStart"
+                            app:iconTint="@color/home_primary" />
                     </LinearLayout>
 
                     <TextView
@@ -1170,72 +1084,47 @@
         </ScrollView>
     </FrameLayout>
 
-    <!-- Bottom Navigation Divider & 3-Tab Bar -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/border" />
+        android:background="@color/home_border" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:background="@color/surface"
-        android:elevation="6dp"
+        android:layout_height="wrap_content"
+        android:background="@color/home_chrome"
         android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="6dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="5dp">
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/navListenBtn"
-            style="?android:attr/borderlessButtonStyle"
+            style="@style/Widget.ClassRadar.EdgeButton"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_nav_active"
-            android:lineSpacingMultiplier="1.1"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp"
-            android:text="🎙️\n听课"
-            android:textColor="@color/primary"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:drawableTop="@drawable/ic_home_radar"
+            android:text="听课" />
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/navArchiveBtn"
-            style="?android:attr/borderlessButtonStyle"
+            style="@style/Widget.ClassRadar.EdgeButton"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="4dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
             android:layout_weight="1"
-            android:background="@null"
-            android:lineSpacingMultiplier="1.1"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp"
-            android:text="📚\n归档"
-            android:textColor="@color/muted"
-            android:textSize="11.5sp" />
+            android:drawableTop="@drawable/ic_home_archive"
+            android:text="归档" />
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/navSettingsBtn"
-            style="?android:attr/borderlessButtonStyle"
+            style="@style/Widget.ClassRadar.EdgeButton"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
             android:layout_weight="1"
-            android:background="@null"
-            android:lineSpacingMultiplier="1.1"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp"
-            android:text="⚙️\n设置"
-            android:textColor="@color/muted"
-            android:textSize="11.5sp" />
+            android:drawableTop="@drawable/ic_home_settings"
+            android:text="设置" />
     </LinearLayout>
 </LinearLayout>

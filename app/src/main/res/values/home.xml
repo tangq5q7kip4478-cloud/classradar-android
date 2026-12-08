@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="home_ink">#143934</color>
+    <color name="home_muted">#45645D</color>
+    <color name="home_primary">#18665B</color>
+    <color name="home_mint">#DCEFE6</color>
+    <color name="home_chrome">#F3FAF6</color>
+    <color name="home_border">#CFDFD7</color>
+    <color name="home_card">#FBFDFC</color>
+
+    <style name="Widget.ClassRadar.EdgeButton" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">54dp</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingBottom">6dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/bg_home_control</item>
+        <item name="android:drawablePadding">3dp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/home_control_ink</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="drawableTint">@color/home_control_ink</item>
+    </style>
+</resources>
