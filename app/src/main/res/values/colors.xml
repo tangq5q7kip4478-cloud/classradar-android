@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="primary">#2563EB</color>
-    <color name="bg">#F1F5F9</color>
+    <color name="primary_dark">#1E3A8A</color>
+    <color name="indigo">#4F46E5</color>
+    <color name="bg">#F3F6FC</color>
     <color name="surface">#FFFFFF</color>
     <color name="ink">#0F172A</color>
     <color name="muted">#64748B</color>
@@ -11,5 +13,11 @@
     <color name="green">#059669</color>
     <color name="amber">#D97706</color>
     <color name="amber_soft">#FEF3C7</color>
+    <color name="tint_blue">#DBEAFE</color>
+    <color name="tint_violet">#EDE9FE</color>
+    <color name="tint_green">#D1FAE5</color>
+    <color name="tint_amber">#FEF3C7</color>
+    <color name="white_80">#CCFFFFFF</color>
+    <color name="white_70">#B3FFFFFF</color>
     <color name="ic_launcher_bg">#1D4ED8</color>
 </resources>

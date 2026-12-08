@@ -84,11 +84,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabArchiveContainer: LinearLayout
     private lateinit var tabSettingsScroll: ScrollView
 
-    private lateinit var toggleListenBtn: MaterialButton
+    private lateinit var heroTimerText: TextView
+    private lateinit var recordButton: LinearLayout
+    private lateinit var recordButtonIcon: TextView
+    private lateinit var recordButtonLabel: TextView
     private lateinit var tileOverlay: LinearLayout
     private lateinit var tileOverlayLabel: TextView
+    private lateinit var tileOverlaySub: TextView
     private lateinit var tileScreenPpt: LinearLayout
     private lateinit var tileScreenPptLabel: TextView
+    private lateinit var tileScreenPptSub: TextView
     private lateinit var micLevelBar: ProgressBar
     private lateinit var listenDetailText: TextView
 
@@ -100,8 +105,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var subPanelSummary: LinearLayout
 
     private lateinit var anchorsHeaderLabel: TextView
+    private lateinit var anchorsEmptyState: LinearLayout
     private lateinit var anchorsEmptyText: TextView
     private lateinit var anchorsListLayout: LinearLayout
+    private lateinit var transcriptCountChip: TextView
+    private lateinit var transcriptEmptyState: LinearLayout
     private lateinit var transcriptTextView: TextView
     private lateinit var manualNoteInput: EditText
     private lateinit var alertsCard: LinearLayout
@@ -261,11 +269,16 @@ class MainActivity : AppCompatActivity() {
         tabArchiveContainer = findViewById(R.id.tabArchiveContainer)
         tabSettingsScroll = findViewById(R.id.tabSettingsScroll)
 
-        toggleListenBtn = findViewById(R.id.toggleListenBtn)
+        heroTimerText = findViewById(R.id.heroTimerText)
+        recordButton = findViewById(R.id.recordButton)
+        recordButtonIcon = findViewById(R.id.recordButtonIcon)
+        recordButtonLabel = findViewById(R.id.recordButtonLabel)
         tileOverlay = findViewById(R.id.tileOverlay)
         tileOverlayLabel = findViewById(R.id.tileOverlayLabel)
+        tileOverlaySub = findViewById(R.id.tileOverlaySub)
         tileScreenPpt = findViewById(R.id.tileScreenPpt)
         tileScreenPptLabel = findViewById(R.id.tileScreenPptLabel)
+        tileScreenPptSub = findViewById(R.id.tileScreenPptSub)
         micLevelBar = findViewById(R.id.micLevelBar)
         listenDetailText = findViewById(R.id.listenDetailText)
 
@@ -277,8 +290,11 @@ class MainActivity : AppCompatActivity() {
         subPanelSummary = findViewById(R.id.subPanelSummary)
 
         anchorsHeaderLabel = findViewById(R.id.anchorsHeaderLabel)
+        anchorsEmptyState = findViewById(R.id.anchorsEmptyState)
         anchorsEmptyText = findViewById(R.id.anchorsEmptyText)
         anchorsListLayout = findViewById(R.id.anchorsListLayout)
+        transcriptCountChip = findViewById(R.id.transcriptCountChip)
+        transcriptEmptyState = findViewById(R.id.transcriptEmptyState)
         transcriptTextView = findViewById(R.id.transcriptTextView)
         manualNoteInput = findViewById(R.id.manualNoteInput)
         alertsCard = findViewById(R.id.alertsCard)
@@ -339,7 +355,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        toggleListenBtn.setOnClickListener {
+        recordButton.setOnClickListener {
             if (LiveState.isListening.value) {
                 stopListenService()
             } else {
@@ -524,17 +540,29 @@ class MainActivity : AppCompatActivity() {
             combine(LiveState.isOverlayActive, LiveState.isScreenCaptureActive) { overlay, screen ->
                 overlay to screen
             }.collect { (overlay, screen) ->
-                tileOverlay.setBackgroundResource(if (overlay) R.drawable.bg_tile_active else R.drawable.bg_tile)
-                tileOverlayLabel.text = if (overlay) "悬浮窗已开" else "悬浮窗"
+                tileOverlay.setBackgroundResource(if (overlay) R.drawable.bg_tile_active else 0)
                 tileOverlayLabel.setTextColor(
                     ContextCompat.getColor(this@MainActivity, if (overlay) R.color.primary else R.color.ink)
                 )
+                tileOverlaySub.text = if (overlay) "已开启" else "未开启"
+                tileOverlaySub.setTextColor(
+                    ContextCompat.getColor(this@MainActivity, if (overlay) R.color.primary else R.color.muted)
+                )
 
-                tileScreenPpt.setBackgroundResource(if (screen) R.drawable.bg_tile_active else R.drawable.bg_tile)
-                tileScreenPptLabel.text = if (screen) "PPT已联动" else "录屏PPT"
+                tileScreenPpt.setBackgroundResource(if (screen) R.drawable.bg_tile_active else 0)
                 tileScreenPptLabel.setTextColor(
                     ContextCompat.getColor(this@MainActivity, if (screen) R.color.primary else R.color.ink)
                 )
+                tileScreenPptSub.text = if (screen) "已联动" else "未联动"
+                tileScreenPptSub.setTextColor(
+                    ContextCompat.getColor(this@MainActivity, if (screen) R.color.primary else R.color.muted)
+                )
+            }
+        }
+
+        lifecycleScope.launch {
+            LiveState.elapsedSec.collect { sec ->
+                heroTimerText.text = CoreLogic.formatClock(sec)
             }
         }
 
@@ -590,28 +618,31 @@ class MainActivity : AppCompatActivity() {
             else -> "待机"
         }
         listenStatusPill.setBackgroundResource(
-            if (snap.listening) R.drawable.bg_pill_live else R.drawable.bg_pill_neutral
+            if (snap.listening) R.drawable.bg_pill_live_glass else R.drawable.bg_pill_glass
         )
-        listenStatusPill.setTextColor(
-            ContextCompat.getColor(this, if (snap.listening) R.color.red else R.color.ink)
-        )
+        listenStatusPill.setTextColor(Color.WHITE)
 
         metaStatsText.text =
             "${snap.session.segments.size} 段字幕 · ${snap.session.anchors.size} 处图/PPT · 静音跳过 ${snap.skipped}"
         listenDetailText.text = snap.statusText
 
-        toggleListenBtn.text = if (snap.listening) "⏹ 停止听课" else "🎙️ 开始锁屏听课"
-        toggleListenBtn.backgroundTintList = ContextCompat.getColorStateList(
-            this,
-            if (snap.listening) R.color.red else R.color.primary
+        recordButton.setBackgroundResource(
+            if (snap.listening) R.drawable.bg_record_live else R.drawable.bg_record_idle
         )
+        recordButtonIcon.text = if (snap.listening) "⏹" else "🎙️"
+        recordButtonLabel.text = if (snap.listening) "停止听课" else "开始听课"
 
-        subTabAnchorsBtn.text = "🖼️ 图/PPT (${snap.session.anchors.size})"
+        subTabAnchorsBtn.text = "图/PPT (${snap.session.anchors.size})"
         renderAnchorsList(snap.session.anchors)
 
+        transcriptCountChip.text = "${snap.session.segments.size} 段"
         if (snap.session.segments.isEmpty()) {
-            transcriptTextView.text = "点击「开始锁屏听课」或导入短录音，字幕会实时显示在这里。"
+            transcriptEmptyState.visibility = View.VISIBLE
+            transcriptTextView.visibility = View.GONE
+            transcriptTextView.text = ""
         } else {
+            transcriptEmptyState.visibility = View.GONE
+            transcriptTextView.visibility = View.VISIBLE
             val ssb = SpannableStringBuilder()
             snap.session.segments.forEachIndexed { idx, seg ->
                 if (idx > 0) ssb.append("\n\n")
@@ -659,17 +690,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderAnchorsList(anchors: List<VisualAnchor>) {
-        anchorsHeaderLabel.text = "🖼️ 音-图-PPT 锚定时间轴（${anchors.size}）"
+        anchorsHeaderLabel.text = "音-图-PPT 锚定时间轴（${anchors.size}）"
         val key = anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
         if (key == renderedAnchorsKey) return
         renderedAnchorsKey = key
 
         anchorsListLayout.removeAllViews()
         if (anchors.isEmpty()) {
-            anchorsEmptyText.visibility = View.VISIBLE
+            anchorsEmptyState.visibility = View.VISIBLE
             return
         }
-        anchorsEmptyText.visibility = View.GONE
+        anchorsEmptyState.visibility = View.GONE
 
         for (anc in anchors) {
             val row = LinearLayout(this).apply {
@@ -858,7 +889,7 @@ class MainActivity : AppCompatActivity() {
         map.forEach { (key, btn) ->
             val selected = key == sub
             btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
-            btn.setTextColor(if (selected) primaryColor else mutedColor)
+            btn.setTextColor(if (selected) Color.WHITE else mutedColor)
         }
     }
 
@@ -870,9 +901,17 @@ class MainActivity : AppCompatActivity() {
 
         val primaryColor = ContextCompat.getColor(this, R.color.primary)
         val mutedColor = ContextCompat.getColor(this, R.color.muted)
-        navListenBtn.setTextColor(if (tab == "listen") primaryColor else mutedColor)
-        navArchiveBtn.setTextColor(if (tab == "archive") primaryColor else mutedColor)
-        navSettingsBtn.setTextColor(if (tab == "settings") primaryColor else mutedColor)
+        val navMap = mapOf(
+            "listen" to navListenBtn,
+            "archive" to navArchiveBtn,
+            "settings" to navSettingsBtn
+        )
+        navMap.forEach { (key, btn) ->
+            val selected = key == tab
+            btn.setBackgroundResource(if (selected) R.drawable.bg_nav_active else 0)
+            btn.setTextColor(if (selected) primaryColor else mutedColor)
+            btn.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        }
 
         if (tab == "archive") renderArchiveList()
         if (tab == "settings") loadSettingsIntoViews()
