@@ -1,6 +1,7 @@
 package com.classradar.app.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -22,13 +23,50 @@ import kotlin.math.roundToInt
 
 object MarkdownNoteRenderer {
 
-    private val colorInk = Color.parseColor("#143934")
-    private val colorInkSecondary = Color.parseColor("#2A4B44")
-    private val colorPrimary = Color.parseColor("#18665B")
-    private val colorMuted = Color.parseColor("#6E8D85")
-    private val colorHeadingBg = Color.parseColor("#EAF5F0")
-    private val colorCodeBg = Color.parseColor("#E6F0EC")
-    private val colorCodeInk = Color.parseColor("#0F5249")
+    private data class Palette(
+        val ink: Int,
+        val inkSecondary: Int,
+        val primary: Int,
+        val muted: Int,
+        val headingBg: Int,
+        val codeBg: Int,
+        val codeInk: Int,
+        val checkBorder: Int,
+        val checkFill: Int,
+        val onPrimary: Int
+    )
+
+    private fun isNight(context: Context): Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun palette(context: Context): Palette = if (isNight(context)) {
+        Palette(
+            ink = Color.parseColor("#E6F4EE"),
+            inkSecondary = Color.parseColor("#BBD8CE"),
+            primary = Color.parseColor("#2EB8A0"),
+            muted = Color.parseColor("#8EB0A6"),
+            headingBg = Color.parseColor("#1B302B"),
+            codeBg = Color.parseColor("#1D332E"),
+            codeInk = Color.parseColor("#7FE3CD"),
+            checkBorder = Color.parseColor("#3C5A52"),
+            checkFill = Color.parseColor("#111D1B"),
+            onPrimary = Color.parseColor("#0E1715")
+        )
+    } else {
+        Palette(
+            ink = Color.parseColor("#143934"),
+            inkSecondary = Color.parseColor("#2A4B44"),
+            primary = Color.parseColor("#18665B"),
+            muted = Color.parseColor("#6E8D85"),
+            headingBg = Color.parseColor("#EAF5F0"),
+            codeBg = Color.parseColor("#E6F0EC"),
+            codeInk = Color.parseColor("#0F5249"),
+            checkBorder = Color.parseColor("#8AB5A8"),
+            checkFill = Color.WHITE,
+            onPrimary = Color.WHITE
+        )
+    }
 
     fun render(
         context: Context,
@@ -38,11 +76,12 @@ object MarkdownNoteRenderer {
         onToggleChecklist: ((Int) -> Unit)? = null
     ) {
         container.removeAllViews()
+        val colors = palette(context)
         val blocks = NoteFormatter.parseBlocks(markdown)
         if (blocks.isEmpty()) {
             val emptyTv = TextView(context).apply {
                 text = emptyPlaceholder
-                setTextColor(colorMuted)
+                setTextColor(colors.muted)
                 textSize = 13.5f
                 setLineSpacing(0f, 1.4f)
                 setPadding(dp(context, 4), dp(context, 10), dp(context, 4), dp(context, 10))
@@ -53,15 +92,16 @@ object MarkdownNoteRenderer {
 
         blocks.forEachIndexed { idx, block ->
             when (block) {
-                is NoteBlock.Heading -> container.addView(buildHeadingView(context, block, isFirst = idx == 0))
-                is NoteBlock.Bullet -> container.addView(buildBulletView(context, block))
-                is NoteBlock.Checklist -> container.addView(buildChecklistView(context, block, onToggleChecklist))
-                is NoteBlock.Paragraph -> container.addView(buildParagraphView(context, block))
+                is NoteBlock.Heading -> container.addView(buildHeadingView(context, colors, block, isFirst = idx == 0))
+                is NoteBlock.Bullet -> container.addView(buildBulletView(context, colors, block))
+                is NoteBlock.Checklist -> container.addView(buildChecklistView(context, colors, block, onToggleChecklist))
+                is NoteBlock.Paragraph -> container.addView(buildParagraphView(context, colors, block))
             }
         }
     }
 
     fun formatInline(context: Context, raw: String): CharSequence {
+        val colors = palette(context)
         val runs = NoteFormatter.parseInline(raw)
         if (runs.isEmpty()) return raw
         val ssb = SpannableStringBuilder()
@@ -74,8 +114,8 @@ object MarkdownNoteRenderer {
                 run.code -> {
                     ssb.setSpan(
                         InlineCodeSpan(
-                            bgColor = colorCodeBg,
-                            textColor = colorCodeInk,
+                            bgColor = colors.codeBg,
+                            textColor = colors.codeInk,
                             cornerRadius = 5f * density,
                             padH = 5f * density
                         ),
@@ -86,19 +126,24 @@ object MarkdownNoteRenderer {
                 }
                 run.bold -> {
                     ssb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    ssb.setSpan(ForegroundColorSpan(colorInk), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(ForegroundColorSpan(colors.ink), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
         }
         return ssb
     }
 
-    private fun buildHeadingView(context: Context, block: NoteBlock.Heading, isFirst: Boolean): View {
+    private fun buildHeadingView(
+        context: Context,
+        colors: Palette,
+        block: NoteBlock.Heading,
+        isFirst: Boolean
+    ): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                setColor(colorHeadingBg)
+                setColor(colors.headingBg)
                 cornerRadius = dp(context, 10).toFloat()
             }
             setPadding(dp(context, 10), dp(context, 8), dp(context, 12), dp(context, 8))
@@ -113,7 +158,7 @@ object MarkdownNoteRenderer {
 
         val accent = View(context).apply {
             background = GradientDrawable().apply {
-                setColor(colorPrimary)
+                setColor(colors.primary)
                 cornerRadius = dp(context, 3).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(dp(context, 4), dp(context, 16)).apply {
@@ -123,7 +168,7 @@ object MarkdownNoteRenderer {
 
         val tv = TextView(context).apply {
             text = formatInline(context, block.text)
-            setTextColor(colorInk)
+            setTextColor(colors.ink)
             textSize = if (block.level <= 2) 15.5f else 14.5f
             setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
             setTextIsSelectable(true)
@@ -135,7 +180,7 @@ object MarkdownNoteRenderer {
         return row
     }
 
-    private fun buildBulletView(context: Context, block: NoteBlock.Bullet): View {
+    private fun buildBulletView(context: Context, colors: Palette, block: NoteBlock.Bullet): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -149,7 +194,7 @@ object MarkdownNoteRenderer {
 
         val dot = TextView(context).apply {
             text = if (block.indent > 0) "◦" else "•"
-            setTextColor(if (block.indent > 0) colorMuted else colorPrimary)
+            setTextColor(if (block.indent > 0) colors.muted else colors.primary)
             textSize = if (block.indent > 0) 13f else 15f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, if (block.indent > 0) dp(context, 1) else 0, dp(context, 7), 0)
@@ -157,7 +202,7 @@ object MarkdownNoteRenderer {
 
         val body = TextView(context).apply {
             text = formatInline(context, block.text)
-            setTextColor(if (block.indent > 0) colorInkSecondary else colorInk)
+            setTextColor(if (block.indent > 0) colors.inkSecondary else colors.ink)
             textSize = if (block.indent > 0) 13.5f else 14f
             setLineSpacing(0f, 1.42f)
             setTextIsSelectable(true)
@@ -171,6 +216,7 @@ object MarkdownNoteRenderer {
 
     private fun buildChecklistView(
         context: Context,
+        colors: Palette,
         block: NoteBlock.Checklist,
         onToggleChecklist: ((Int) -> Unit)?
     ): View {
@@ -191,17 +237,17 @@ object MarkdownNoteRenderer {
 
         val box = TextView(context).apply {
             text = if (block.checked) "✓" else ""
-            setTextColor(Color.WHITE)
+            setTextColor(colors.onPrimary)
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(context, 5).toFloat()
                 if (block.checked) {
-                    setColor(colorPrimary)
+                    setColor(colors.primary)
                 } else {
-                    setColor(Color.WHITE)
-                    setStroke(dp(context, 1).coerceAtLeast(2), Color.parseColor("#8AB5A8"))
+                    setColor(colors.checkFill)
+                    setStroke(dp(context, 1).coerceAtLeast(2), colors.checkBorder)
                 }
             }
             layoutParams = LinearLayout.LayoutParams(dp(context, 19), dp(context, 19)).apply {
@@ -211,7 +257,7 @@ object MarkdownNoteRenderer {
 
         val label = TextView(context).apply {
             text = formatInline(context, block.text)
-            setTextColor(if (block.checked) colorMuted else colorInk)
+            setTextColor(if (block.checked) colors.muted else colors.ink)
             textSize = 13.5f
             setLineSpacing(0f, 1.38f)
             if (block.checked) {
@@ -225,10 +271,10 @@ object MarkdownNoteRenderer {
         return row
     }
 
-    private fun buildParagraphView(context: Context, block: NoteBlock.Paragraph): View =
+    private fun buildParagraphView(context: Context, colors: Palette, block: NoteBlock.Paragraph): View =
         TextView(context).apply {
             text = formatInline(context, block.text)
-            setTextColor(colorInk)
+            setTextColor(colors.ink)
             textSize = 14f
             setLineSpacing(0f, 1.42f)
             setTextIsSelectable(true)

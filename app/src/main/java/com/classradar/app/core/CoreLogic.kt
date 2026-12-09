@@ -1,5 +1,7 @@
 package com.classradar.app.core
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
@@ -14,6 +16,14 @@ object CoreLogic {
     const val TEMPLATE_STUDY = "study"
     const val TEMPLATE_FORMULA = "formula"
     const val TEMPLATE_BRIEF = "brief"
+
+    const val THEME_SYSTEM = "system"
+    const val THEME_LIGHT = "light"
+    const val THEME_DARK = "dark"
+
+    const val QA_MODE_ASK = "ask"
+    const val QA_MODE_SOCRATIC = "socratic"
+    const val QA_MODE_EDIT = "edit"
 
     val ALL_TEMPLATES = listOf(TEMPLATE_EXAM, TEMPLATE_STUDY, TEMPLATE_FORMULA, TEMPLATE_BRIEF)
 
@@ -72,6 +82,28 @@ object CoreLogic {
         val timeLabel: String = ""
     )
 
+    data class Flashcard(
+        val id: String,
+        val front: String,
+        val back: String,
+        val sourceHint: String = "",
+        val mastered: Boolean = false
+    )
+
+    data class QuizQuestion(
+        val id: String,
+        val question: String,
+        val options: List<String>,
+        val correctIndex: Int,
+        val explanation: String = "",
+        val selectedIndex: Int = -1
+    )
+
+    data class StudyDeck(
+        val flashcards: List<Flashcard>,
+        val quizQuestions: List<QuizQuestion>
+    )
+
     data class ClassSession(
         val id: String,
         val courseTitle: String,
@@ -86,7 +118,9 @@ object CoreLogic {
         val audioPath: String = "",
         val audioDurationSec: Int = 0,
         val summaryTemplate: String = TEMPLATE_EXAM,
-        val qaHistory: List<QaMessage> = emptyList()
+        val qaHistory: List<QaMessage> = emptyList(),
+        val flashcards: List<Flashcard> = emptyList(),
+        val quizQuestions: List<QuizQuestion> = emptyList()
     )
 
     data class AppConfig(
@@ -101,7 +135,8 @@ object CoreLogic {
         val vibrate: Boolean = true,
         val autoCapturePpt: Boolean = false,
         val liveSummaryEnabled: Boolean = true,
-        val liveSummaryIntervalMin: Int = 3
+        val liveSummaryIntervalMin: Int = 3,
+        val themeMode: String = THEME_SYSTEM
     )
 
     fun formatClock(seconds: Int): String {
@@ -188,6 +223,7 @@ object CoreLogic {
         "screen_ppt" -> "🖥️ 屏幕PPT"
         "camera_photo" -> "📷 实拍板书"
         "gallery_photo" -> "🖼️ 相册课件"
+        "confused_mark" -> "❓ 待攻克难点"
         else -> "🔖 重点时刻"
     }
 
@@ -268,6 +304,9 @@ object CoreLogic {
             add("复盘清单项请使用 `- [ ] 内容` 格式，命令、函数或符号请用行内反引号包裹。")
             add("必须严格使用以下 ${headings.size} 个 Markdown 标题：")
             addAll(headings)
+            if (anchors.any { it.kind == "confused_mark" }) {
+                add("学生已把部分时段标记为「待攻克难点」，请针对这些时段用通俗直观的类比或分步拆解把难点重新讲清楚，避免生硬堆砌术语。")
+            }
         }.joinToString("\n")
 
         val sb = StringBuilder()
@@ -403,15 +442,20 @@ object CoreLogic {
     fun buildFollowUpPrompt(
         session: ClassSession,
         userPrompt: String,
-        editMode: Boolean
+        mode: String
     ): Pair<String, String> {
-        val system = if (editMode) {
-            listOf(
+        val isEdit = mode == QA_MODE_EDIT
+        val system = when (mode) {
+            QA_MODE_EDIT -> listOf(
                 "你是课堂笔记精修助手。请根据用户修改要求，严格基于本节课的真实记录重写或修订整份 Markdown 课堂纪要。",
                 "保留清晰结构（使用 `### ` 标题、`- ` 要点、`- [ ] ` 复盘项与行内反引号），不要输出多余解释，直接输出修订后的完整 Markdown 纪要。"
             ).joinToString("\n")
-        } else {
-            listOf(
+            QA_MODE_SOCRATIC -> listOf(
+                "你是本节课堂的苏格拉底启发式助教。请严格基于本节课的语音转写、PPT/板书识图要点与已有纪要，引导学生自己想明白。",
+                "先用一句生活化的类比点破直觉，再分步引导思考，并抛出 1~2 个简短的启发问题，不要直接生硬堆砌术语。",
+                "能指出对应时间戳 `[MM:SS]` 或画面来源时请标注；如果课堂确实未提及，请直说“课堂未提及”，再用一句常识补充并注明。"
+            ).joinToString("\n")
+            else -> listOf(
                 "你是本节课堂的专属 AI 助教。请严格基于本节课的语音转写、PPT/板书识图要点与已有纪要回答学生追问。",
                 "回答尽量简洁透彻，能指出对应时间戳 `[MM:SS]` 或画面来源时请标注；如果课堂确实未提及，请直说“课堂未提及”，再用一句常识补充并注明。"
             ).joinToString("\n")
@@ -442,15 +486,127 @@ object CoreLogic {
             val rawTranscript = session.segments.joinToString("\n") { "[${it.timeLabel}] ${it.text}" }
             sb.append("\n\n【课堂转写】\n").append(rawTranscript.takeLast(6000))
         }
-        if (!editMode && session.qaHistory.isNotEmpty()) {
+        if (!isEdit && session.qaHistory.isNotEmpty()) {
             sb.append("\n\n【近期追问上下文】\n")
             session.qaHistory.takeLast(4).forEach { msg ->
                 sb.append(if (msg.role == "user") "学生：" else "助教：")
                     .append(msg.content.take(300)).append("\n")
             }
         }
-        sb.append("\n\n").append(if (editMode) "【修改要求】\n" else "【学生提问】\n").append(userPrompt.trim())
+        sb.append("\n\n").append(if (isEdit) "【修改要求】\n" else "【学生提问】\n").append(userPrompt.trim())
         return system to sb.toString()
+    }
+
+    fun buildFollowUpPrompt(
+        session: ClassSession,
+        userPrompt: String,
+        editMode: Boolean
+    ): Pair<String, String> =
+        buildFollowUpPrompt(session, userPrompt, if (editMode) QA_MODE_EDIT else QA_MODE_ASK)
+
+    fun buildStudyDeckPrompt(session: ClassSession): Pair<String, String> {
+        val system = listOf(
+            "你是课堂复习教练，负责把本节课堂内容转化为高质量的主动回忆闪卡与自测题。",
+            "必须严格基于用户提供的本节课程信息，严禁编造课堂未讲的知识点、公式、日期或作业要求。",
+            "请只输出合法的 JSON 对象，不要输出任何额外解释、Markdown 说明或代码围栏。",
+            "JSON 结构必须严格如下：",
+            "{\"flashcards\":[{\"front\":\"...\",\"back\":\"...\",\"sourceHint\":\"02:15 / PPT\"}],\"quiz\":[{\"question\":\"...\",\"options\":[\"A...\",\"B...\",\"C...\",\"D...\"],\"correctIndex\":0,\"explanation\":\"...\"}]}",
+            "要求：生成 5~8 张高质量主动回忆闪卡（正面为问题或提示，背面为准确答案或要点）与 3~5 道四选一单选题；",
+            "每道题的 options 固定 4 项，correctIndex 为 0~3 的整数；优先覆盖学生标记的「待攻克难点」与本节核心考点。"
+        ).joinToString("\n")
+
+        val sb = StringBuilder()
+        sb.append("课程名称：").append(session.courseTitle.ifBlank { "未命名课堂" })
+        if (session.summary.isNotBlank()) {
+            sb.append("\n\n【本节纪要】\n").append(session.summary.take(3000))
+        }
+        if (session.chapters.isNotEmpty()) {
+            sb.append("\n\n【阶段小结】\n")
+            session.chapters.take(12).forEach { ch ->
+                sb.append("- [").append(ch.timeRangeLabel).append("] ").append(ch.title)
+                if (ch.bullets.isNotEmpty()) sb.append("：").append(ch.bullets.joinToString("；"))
+                sb.append("\n")
+            }
+        }
+        if (session.anchors.isNotEmpty()) {
+            sb.append("\n\n【PPT/板书与重点标记】\n")
+            session.anchors.take(16).forEach { a ->
+                sb.append("- [").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind))
+                if (a.caption.isNotBlank()) sb.append("：").append(a.caption.trim())
+                sb.append("\n")
+            }
+        }
+        if (session.segments.isNotEmpty()) {
+            val transcript = session.segments.joinToString("\n") { "[${it.timeLabel}] ${it.text}" }
+            sb.append("\n\n【课堂转写（截断）】\n").append(transcript.takeLast(5000))
+        }
+        return system to sb.toString()
+    }
+
+    fun parseStudyDeckResponse(raw: String): StudyDeck {
+        val empty = StudyDeck(emptyList(), emptyList())
+        if (raw.isBlank()) return empty
+        var text = raw.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```")
+            val endFence = text.lastIndexOf("```")
+            if (endFence >= 0) text = text.substring(0, endFence)
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return empty
+        val jsonStr = text.substring(start, end + 1)
+        return try {
+            val root = JSONObject(jsonStr)
+
+            val flashcards = ArrayList<Flashcard>()
+            val fcArr = root.optJSONArray("flashcards") ?: JSONArray()
+            for (i in 0 until fcArr.length()) {
+                val o = fcArr.optJSONObject(i) ?: continue
+                val front = o.optString("front").trim()
+                val back = o.optString("back").trim()
+                if (front.isEmpty() || back.isEmpty()) continue
+                flashcards.add(
+                    Flashcard(
+                        id = "fc-${flashcards.size + 1}",
+                        front = front,
+                        back = back,
+                        sourceHint = o.optString("sourceHint").trim(),
+                        mastered = o.optBoolean("mastered", false)
+                    )
+                )
+            }
+
+            val quiz = ArrayList<QuizQuestion>()
+            val qArr = root.optJSONArray("quiz") ?: JSONArray()
+            for (i in 0 until qArr.length()) {
+                val o = qArr.optJSONObject(i) ?: continue
+                val question = o.optString("question").trim()
+                if (question.isEmpty()) continue
+                val optArr = o.optJSONArray("options") ?: JSONArray()
+                val options = ArrayList<String>()
+                for (j in 0 until optArr.length()) {
+                    val opt = optArr.optString(j).trim()
+                    if (opt.isNotEmpty()) options.add(opt)
+                }
+                if (options.size < 2) continue
+                val correctIndex = o.optInt("correctIndex", 0).coerceIn(0, options.size - 1)
+                quiz.add(
+                    QuizQuestion(
+                        id = "q-${quiz.size + 1}",
+                        question = question,
+                        options = options,
+                        correctIndex = correctIndex,
+                        explanation = o.optString("explanation").trim(),
+                        selectedIndex = o.optInt("selectedIndex", -1)
+                    )
+                )
+            }
+
+            StudyDeck(flashcards, quiz)
+        } catch (_: Exception) {
+            empty
+        }
     }
 
     fun searchSessions(sessions: List<ClassSession>, query: String): List<Pair<ClassSession, String>> {
@@ -473,6 +629,10 @@ object CoreLogic {
             }
             s.alerts.forEach { candidates.add(it.snippet) }
             s.segments.forEach { candidates.add(it.text) }
+            s.flashcards.forEach {
+                candidates.add(it.front)
+                candidates.add(it.back)
+            }
 
             var snippet = ""
             for (text in candidates) {
@@ -539,6 +699,18 @@ object CoreLogic {
 
         if (session.extraNotes.isNotBlank()) {
             sb.append("## 补充 PPT / 笔记\n\n").append(session.extraNotes.trim()).append("\n\n")
+        }
+
+        if (session.flashcards.isNotEmpty()) {
+            sb.append("## 复习闪卡\n\n")
+            for (fc in session.flashcards) {
+                sb.append("- **").append(fc.front.trim()).append("**\n")
+                sb.append("  - 答案：").append(fc.back.trim()).append("\n")
+                if (fc.sourceHint.isNotBlank()) {
+                    sb.append("  - 来源：").append(fc.sourceHint.trim()).append("\n")
+                }
+            }
+            sb.append("\n")
         }
 
         sb.append("## 课堂转写全文\n\n")

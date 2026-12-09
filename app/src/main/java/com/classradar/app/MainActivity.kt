@@ -41,13 +41,13 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
@@ -68,8 +68,10 @@ import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.net.DashScopeClient
 import com.classradar.app.service.ListenForegroundService
+import com.classradar.app.ui.LiveWaveformView
 import com.classradar.app.ui.MarkdownNoteRenderer
 import com.classradar.app.ui.MindMapView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
@@ -88,8 +90,11 @@ class MainActivity : AppCompatActivity() {
     private var selectedChunkSec = 12
     private var activeTab = "listen"
     private var activeSubTab = "transcript" // transcript | chapters | anchors | summary
-    private var summaryViewMode = "doc" // doc | mind
-    private var qaEditMode = false
+    private var summaryViewMode = "doc" // doc | mind | deck
+    private var qaMode = CoreLogic.QA_MODE_ASK
+    private var deckCardIndex = 0
+    private var deckCardFlipped = false
+    private var renderedDeckKey = ""
     private var isSyncingFields = false
     private var pendingCameraFile: File? = null
     private var renderedAnchorsKey = ""
@@ -142,7 +147,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tileScreenPpt: Button
     private lateinit var knowledgeMap: KnowledgeMapView
     private lateinit var knowledgeSourceText: TextView
-    private lateinit var micLevelBar: ProgressBar
+    private lateinit var micLevelBar: LiveWaveformView
+    private lateinit var markConfusedBtn: MaterialButton
     private lateinit var listenDetailText: TextView
 
     private lateinit var audioPlayerCard: LinearLayout
@@ -183,6 +189,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var summaryTemplateBtn: TextView
     private lateinit var summaryModeDocBtn: TextView
     private lateinit var summaryModeMindBtn: TextView
+    private lateinit var summaryModeDeckBtn: TextView
+    private lateinit var summaryOverviewCard: LinearLayout
+    private lateinit var summaryOverviewTitle: TextView
+    private lateinit var summaryOverviewStats: TextView
+    private lateinit var summaryDeckContainer: LinearLayout
+    private lateinit var deckStatsText: TextView
+    private lateinit var generateDeckBtn: MaterialButton
+    private lateinit var deckEmptyState: TextView
+    private lateinit var flashcardSection: LinearLayout
+    private lateinit var flashcardCard: LinearLayout
+    private lateinit var flashcardFaceChip: TextView
+    private lateinit var flashcardContentText: TextView
+    private lateinit var flashcardSourceText: TextView
+    private lateinit var flashcardPrevBtn: TextView
+    private lateinit var flashcardProgressText: TextView
+    private lateinit var flashcardMasterBtn: TextView
+    private lateinit var flashcardNextBtn: TextView
+    private lateinit var quizHeaderLabel: TextView
+    private lateinit var quizListLayout: LinearLayout
     private lateinit var summaryTimelineScroll: HorizontalScrollView
     private lateinit var summaryTimelineRow: LinearLayout
     private lateinit var summaryDocContainer: LinearLayout
@@ -192,6 +217,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var summaryMindContainer: LinearLayout
     private lateinit var mindMapView: MindMapView
     private lateinit var qaModeAskBtn: TextView
+    private lateinit var qaModeSocraticBtn: TextView
     private lateinit var qaModeEditBtn: TextView
     private lateinit var qaHistoryLayout: LinearLayout
     private lateinit var qaInput: EditText
@@ -199,6 +225,11 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var archiveSearchInput: EditText
     private lateinit var archiveListLayout: LinearLayout
+    private lateinit var archiveDashboardStats: TextView
+
+    private lateinit var themeSystemBtn: TextView
+    private lateinit var themeLightBtn: TextView
+    private lateinit var themeDarkBtn: TextView
 
     private lateinit var cfgApiKeyInput: EditText
     private lateinit var cfgBaseUrlInput: EditText
@@ -307,10 +338,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
         repo = AppRepository(this)
         currentConfig = repo.loadConfig()
+        applyThemeMode(currentConfig.themeMode)
+        setContentView(R.layout.activity_main)
+
         selectedChunkSec = currentConfig.chunkSec
 
         bindViews()
@@ -320,6 +352,17 @@ class MainActivity : AppCompatActivity() {
         switchTab("listen")
         switchSubTab("transcript")
         handleIncomingIntent(intent)
+    }
+
+    private fun applyThemeMode(mode: String) {
+        val nightMode = when (mode) {
+            CoreLogic.THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+            CoreLogic.THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
+        if (AppCompatDelegate.getDefaultNightMode() != nightMode) {
+            AppCompatDelegate.setDefaultNightMode(nightMode)
+        }
     }
 
     override fun onDestroy() {
@@ -360,6 +403,7 @@ class MainActivity : AppCompatActivity() {
         knowledgeMap = findViewById(R.id.knowledgeMap)
         knowledgeSourceText = findViewById(R.id.knowledgeSourceText)
         micLevelBar = findViewById(R.id.micLevelBar)
+        markConfusedBtn = findViewById(R.id.markConfusedBtn)
         listenDetailText = findViewById(R.id.listenDetailText)
 
         audioPlayerCard = findViewById(R.id.audioPlayerCard)
@@ -400,6 +444,25 @@ class MainActivity : AppCompatActivity() {
         summaryTemplateBtn = findViewById(R.id.summaryTemplateBtn)
         summaryModeDocBtn = findViewById(R.id.summaryModeDocBtn)
         summaryModeMindBtn = findViewById(R.id.summaryModeMindBtn)
+        summaryModeDeckBtn = findViewById(R.id.summaryModeDeckBtn)
+        summaryOverviewCard = findViewById(R.id.summaryOverviewCard)
+        summaryOverviewTitle = findViewById(R.id.summaryOverviewTitle)
+        summaryOverviewStats = findViewById(R.id.summaryOverviewStats)
+        summaryDeckContainer = findViewById(R.id.summaryDeckContainer)
+        deckStatsText = findViewById(R.id.deckStatsText)
+        generateDeckBtn = findViewById(R.id.generateDeckBtn)
+        deckEmptyState = findViewById(R.id.deckEmptyState)
+        flashcardSection = findViewById(R.id.flashcardSection)
+        flashcardCard = findViewById(R.id.flashcardCard)
+        flashcardFaceChip = findViewById(R.id.flashcardFaceChip)
+        flashcardContentText = findViewById(R.id.flashcardContentText)
+        flashcardSourceText = findViewById(R.id.flashcardSourceText)
+        flashcardPrevBtn = findViewById(R.id.flashcardPrevBtn)
+        flashcardProgressText = findViewById(R.id.flashcardProgressText)
+        flashcardMasterBtn = findViewById(R.id.flashcardMasterBtn)
+        flashcardNextBtn = findViewById(R.id.flashcardNextBtn)
+        quizHeaderLabel = findViewById(R.id.quizHeaderLabel)
+        quizListLayout = findViewById(R.id.quizListLayout)
         summaryTimelineScroll = findViewById(R.id.summaryTimelineScroll)
         summaryTimelineRow = findViewById(R.id.summaryTimelineRow)
         summaryDocContainer = findViewById(R.id.summaryDocContainer)
@@ -409,6 +472,7 @@ class MainActivity : AppCompatActivity() {
         summaryMindContainer = findViewById(R.id.summaryMindContainer)
         mindMapView = findViewById(R.id.mindMapView)
         qaModeAskBtn = findViewById(R.id.qaModeAskBtn)
+        qaModeSocraticBtn = findViewById(R.id.qaModeSocraticBtn)
         qaModeEditBtn = findViewById(R.id.qaModeEditBtn)
         qaHistoryLayout = findViewById(R.id.qaHistoryLayout)
         qaInput = findViewById(R.id.qaInput)
@@ -416,6 +480,11 @@ class MainActivity : AppCompatActivity() {
 
         archiveSearchInput = findViewById(R.id.archiveSearchInput)
         archiveListLayout = findViewById(R.id.archiveListLayout)
+        archiveDashboardStats = findViewById(R.id.archiveDashboardStats)
+
+        themeSystemBtn = findViewById(R.id.themeSystemBtn)
+        themeLightBtn = findViewById(R.id.themeLightBtn)
+        themeDarkBtn = findViewById(R.id.themeDarkBtn)
 
         cfgApiKeyInput = findViewById(R.id.cfgApiKeyInput)
         cfgBaseUrlInput = findViewById(R.id.cfgBaseUrlInput)
@@ -482,12 +551,24 @@ class MainActivity : AppCompatActivity() {
         summaryTemplateBtn.setOnClickListener { showSummaryTemplateDialog() }
         summaryModeDocBtn.setOnClickListener { setSummaryViewMode("doc") }
         summaryModeMindBtn.setOnClickListener { setSummaryViewMode("mind") }
+        summaryModeDeckBtn.setOnClickListener { setSummaryViewMode("deck") }
         findViewById<MaterialButton>(R.id.mindMapResetBtn).setOnClickListener { mindMapView.resetViewport() }
         findViewById<MaterialButton>(R.id.mindMapFullscreenBtn).setOnClickListener { openFullscreenMindMap() }
 
-        qaModeAskBtn.setOnClickListener { setQaMode(edit = false) }
-        qaModeEditBtn.setOnClickListener { setQaMode(edit = true) }
+        generateDeckBtn.setOnClickListener { runGenerateDeck() }
+        flashcardCard.setOnClickListener { toggleFlashcardFace() }
+        flashcardPrevBtn.setOnClickListener { stepFlashcard(-1) }
+        flashcardNextBtn.setOnClickListener { stepFlashcard(1) }
+        flashcardMasterBtn.setOnClickListener { toggleFlashcardMastered() }
+
+        qaModeAskBtn.setOnClickListener { setQaMode(CoreLogic.QA_MODE_ASK) }
+        qaModeSocraticBtn.setOnClickListener { setQaMode(CoreLogic.QA_MODE_SOCRATIC) }
+        qaModeEditBtn.setOnClickListener { setQaMode(CoreLogic.QA_MODE_EDIT) }
         qaSendBtn.setOnClickListener { runAskOrEdit() }
+
+        themeSystemBtn.setOnClickListener { selectThemeMode(CoreLogic.THEME_SYSTEM) }
+        themeLightBtn.setOnClickListener { selectThemeMode(CoreLogic.THEME_LIGHT) }
+        themeDarkBtn.setOnClickListener { selectThemeMode(CoreLogic.THEME_DARK) }
 
         findViewById<Button>(R.id.ackAlertBtn).setOnClickListener {
             LiveState.activeBannerAlert.value = null
@@ -518,6 +599,14 @@ class MainActivity : AppCompatActivity() {
                 stopListenService()
             } else {
                 requestStartListening()
+            }
+        }
+
+        markConfusedBtn.setOnClickListener {
+            if (LiveState.isListening.value) {
+                sendServiceAction(ListenForegroundService.ACTION_MARK_CONFUSED)
+            } else {
+                markConfusedOffline()
             }
         }
 
@@ -716,7 +805,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             LiveState.micLevel.collect { lvl ->
-                micLevelBar.progress = lvl
+                micLevelBar.pushLevel(lvl)
             }
         }
 
@@ -788,6 +877,7 @@ class MainActivity : AppCompatActivity() {
         recordButton.setIconResource(if (snap.listening) R.drawable.ic_home_stop else R.drawable.ic_home_mic)
         recordButton.text = if (snap.listening) "停止听课" else "开始听课"
         micLevelBar.visibility = if (snap.listening) View.VISIBLE else View.GONE
+        if (!snap.listening) micLevelBar.reset()
 
         renderKnowledgeMap(snap.session)
         syncAudioPlayerVisibility(snap.session, snap.listening)
@@ -796,6 +886,8 @@ class MainActivity : AppCompatActivity() {
         renderChaptersList(snap.session)
         renderAnchorsList(snap.session)
         renderTranscript(snap.session)
+        renderSummaryOverview(snap.session)
+        renderStudyDeck(snap.session)
 
         if (snap.session.alerts.isEmpty()) {
             alertsCard.visibility = View.GONE
@@ -928,9 +1020,9 @@ class MainActivity : AppCompatActivity() {
             val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#EEF7F3"))
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.home_mint))
                     cornerRadius = dpPx(12).toFloat()
-                    setStroke(dpPx(1), Color.parseColor("#C7DFD5"))
+                    setStroke(dpPx(1), ContextCompat.getColor(this@MainActivity, R.color.home_border))
                 }
                 setPadding(dpPx(11), dpPx(7), dpPx(11), dpPx(7))
                 isClickable = true
@@ -1077,6 +1169,284 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderSummaryOverview(session: ClassSession) {
+        val hasData = session.chapters.isNotEmpty() || session.summary.isNotBlank()
+        summaryOverviewCard.visibility = if (hasData) View.VISIBLE else View.GONE
+        if (!hasData) return
+
+        val overviewTitle = session.courseTitle.ifBlank { "本节课堂" }
+        summaryOverviewTitle.text = "$overviewTitle · 一图速览"
+        val stats = ArrayList<String>()
+        stats.add("${session.chapters.size} 章节")
+        stats.add("${session.segments.size} 段字幕")
+        stats.add("${session.anchors.size} 处图/PPT")
+        if (session.flashcards.isNotEmpty()) {
+            stats.add("闪卡 ${session.flashcards.count { it.mastered }}/${session.flashcards.size}")
+        }
+        summaryOverviewStats.text = stats.joinToString(" · ")
+    }
+
+    private fun renderStudyDeck(session: ClassSession) {
+        val cards = session.flashcards
+        val questions = session.quizQuestions
+        val masteredCount = cards.count { it.mastered }
+        val answeredCount = questions.count { it.selectedIndex >= 0 }
+        deckStatsText.text = "闪卡 $masteredCount/${cards.size} 已掌握 · 自测 $answeredCount/${questions.size}"
+
+        val key = "${cards.size}|${questions.size}|" +
+            cards.joinToString(",") { if (it.mastered) "1" else "0" } + "|" +
+            questions.joinToString(",") { it.selectedIndex.toString() } + "|" +
+            deckCardIndex + "|" + deckCardFlipped
+        if (key == renderedDeckKey) return
+        renderedDeckKey = key
+
+        deckEmptyState.visibility = if (cards.isEmpty() && questions.isEmpty()) View.VISIBLE else View.GONE
+
+        if (cards.isEmpty()) {
+            flashcardSection.visibility = View.GONE
+        } else {
+            flashcardSection.visibility = View.VISIBLE
+            deckCardIndex = deckCardIndex.coerceIn(0, cards.size - 1)
+            val card = cards[deckCardIndex]
+            flashcardFaceChip.text = if (deckCardFlipped) "背面 · 解答" else "正面 · 问题"
+            flashcardContentText.text = if (deckCardFlipped) card.back else card.front
+            flashcardSourceText.text =
+                if (card.sourceHint.isNotBlank()) "来源 · ${card.sourceHint}" else "来源 · 本节课堂"
+            flashcardProgressText.text = "${deckCardIndex + 1} / ${cards.size}"
+            flashcardMasterBtn.text = if (card.mastered) "已掌握" else "待复习"
+            flashcardMasterBtn.setTextColor(
+                ContextCompat.getColor(this, if (card.mastered) R.color.green else R.color.home_primary)
+            )
+        }
+
+        renderQuizQuestions(session)
+    }
+
+    private fun renderQuizQuestions(session: ClassSession) {
+        quizListLayout.removeAllViews()
+        val questions = session.quizQuestions
+        if (questions.isEmpty()) {
+            quizHeaderLabel.visibility = View.GONE
+            return
+        }
+        quizHeaderLabel.visibility = View.VISIBLE
+        quizHeaderLabel.text = "随堂四选一自测（共 ${questions.size} 题）"
+
+        val letters = listOf("A", "B", "C", "D")
+        val inkColor = ContextCompat.getColor(this, R.color.home_ink)
+        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
+        val greenColor = ContextCompat.getColor(this, R.color.green)
+        val redColor = ContextCompat.getColor(this, R.color.red)
+
+        questions.forEachIndexed { qIndex, question ->
+            val block = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
+                setPadding(dpPx(11), dpPx(9), dpPx(11), dpPx(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dpPx(8)
+                }
+            }
+
+            block.addView(TextView(this).apply {
+                text = "${qIndex + 1}. ${question.question}"
+                textSize = 13f
+                setTextColor(inkColor)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setLineSpacing(0f, 1.35f)
+            })
+
+            val revealed = question.selectedIndex >= 0
+            question.options.forEachIndexed { oIndex, option ->
+                val isCorrect = oIndex == question.correctIndex
+                val isPicked = oIndex == question.selectedIndex
+                val fillColor = when {
+                    revealed && isCorrect -> tintColor(R.color.green, 46)
+                    revealed && isPicked -> tintColor(R.color.red, 46)
+                    else -> Color.TRANSPARENT
+                }
+                val labelColor = when {
+                    revealed && isCorrect -> greenColor
+                    revealed && isPicked -> redColor
+                    else -> mutedColor
+                }
+                val letter = letters.getOrNull(oIndex) ?: "•"
+                block.addView(TextView(this).apply {
+                    text = "$letter. $option"
+                    textSize = 12.5f
+                    setTextColor(if (revealed && (isCorrect || isPicked)) labelColor else inkColor)
+                    setLineSpacing(0f, 1.3f)
+                    background = GradientDrawable().apply {
+                        setColor(fillColor)
+                        cornerRadius = dpPx(9).toFloat()
+                    }
+                    setPadding(dpPx(8), dpPx(6), dpPx(8), dpPx(6))
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    lp.topMargin = dpPx(5)
+                    layoutParams = lp
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { selectQuizOption(qIndex, oIndex) }
+                })
+            }
+
+            if (revealed) {
+                val correctLetter = letters.getOrNull(question.correctIndex) ?: "?"
+                val verdict = if (question.selectedIndex == question.correctIndex) {
+                    "✓ 回答正确"
+                } else {
+                    "✗ 正确答案是 $correctLetter"
+                }
+                val detail = if (question.explanation.isNotBlank()) " · ${question.explanation}" else ""
+                block.addView(TextView(this).apply {
+                    text = "$verdict$detail"
+                    textSize = 12f
+                    setTextColor(if (question.selectedIndex == question.correctIndex) greenColor else redColor)
+                    setLineSpacing(0f, 1.32f)
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    lp.topMargin = dpPx(7)
+                    layoutParams = lp
+                })
+            }
+
+            quizListLayout.addView(block)
+        }
+    }
+
+    private fun selectQuizOption(questionIndex: Int, optionIndex: Int) {
+        val cur = LiveState.currentSession.value
+        if (questionIndex !in cur.quizQuestions.indices) return
+        val next = cur.quizQuestions.toMutableList()
+        val question = next[questionIndex]
+        next[questionIndex] = question.copy(selectedIndex = optionIndex)
+        val saved = repo.upsertSession(cur.copy(quizQuestions = next))
+        LiveState.currentSession.value = saved
+        renderedDeckKey = ""
+        renderStudyDeck(saved)
+    }
+
+    private fun toggleFlashcardFace() {
+        deckCardFlipped = !deckCardFlipped
+        renderedDeckKey = ""
+        renderStudyDeck(LiveState.currentSession.value)
+    }
+
+    private fun stepFlashcard(delta: Int) {
+        val cards = LiveState.currentSession.value.flashcards
+        if (cards.isEmpty()) return
+        deckCardIndex = ((deckCardIndex + delta) % cards.size + cards.size) % cards.size
+        deckCardFlipped = false
+        renderedDeckKey = ""
+        renderStudyDeck(LiveState.currentSession.value)
+    }
+
+    private fun toggleFlashcardMastered() {
+        val cur = LiveState.currentSession.value
+        if (cur.flashcards.isEmpty()) return
+        val index = deckCardIndex.coerceIn(0, cur.flashcards.size - 1)
+        val next = cur.flashcards.toMutableList()
+        next[index] = next[index].copy(mastered = !next[index].mastered)
+        val saved = repo.upsertSession(cur.copy(flashcards = next))
+        LiveState.currentSession.value = saved
+        renderedDeckKey = ""
+        renderStudyDeck(saved)
+    }
+
+    private fun runGenerateDeck() {
+        currentConfig = repo.loadConfig()
+        if (currentConfig.apiKey.isBlank()) {
+            toast("请先在「设置」页配置阿里云 API Key")
+            switchTab("settings")
+            return
+        }
+        val cur = LiveState.currentSession.value
+        if (cur.summary.isBlank() && cur.segments.isEmpty() && cur.chapters.isEmpty() && cur.anchors.isEmpty()) {
+            toast("请先录制课堂、抓拍 PPT 或生成纪要，再生成闪卡")
+            return
+        }
+        generateDeckBtn.isEnabled = false
+        generateDeckBtn.text = "✨ 生成中..."
+        val sessionId = cur.id
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                DashScopeClient.generateStudyDeck(currentConfig, cur)
+            }
+            generateDeckBtn.isEnabled = true
+            generateDeckBtn.text = "✨ 生成闪卡与自测"
+            res.onSuccess { deck ->
+                if (LiveState.currentSession.value.id != sessionId) return@onSuccess
+                val latest = LiveState.currentSession.value
+                deckCardIndex = 0
+                deckCardFlipped = false
+                val saved = repo.upsertSession(
+                    latest.copy(flashcards = deck.flashcards, quizQuestions = deck.quizQuestions)
+                )
+                LiveState.currentSession.value = saved
+                renderedDeckKey = ""
+                renderStudyDeck(saved)
+                toast("已生成 ${deck.flashcards.size} 张闪卡与 ${deck.quizQuestions.size} 道自测")
+            }.onFailure { err ->
+                toast("生成失败：${err.message}")
+            }
+        }
+    }
+
+    private fun tintColor(resId: Int, alpha: Int): Int {
+        val color = ContextCompat.getColor(this, resId)
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    private fun markConfusedOffline() {
+        val cur = LiveState.currentSession.value
+        val timeSec = cur.segments.lastOrNull()?.timeSec ?: 0
+        val label = CoreLogic.formatClock(timeSec)
+        val anchor = VisualAnchor(
+            id = "anc-${System.currentTimeMillis()}",
+            timeSec = timeSec,
+            timeLabel = label,
+            kind = "confused_mark",
+            imagePath = "",
+            caption = "没听懂 · 待课后重点拆解",
+            linkedTranscript = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        )
+        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
+        LiveState.currentSession.value = saved
+        toast("已标记不懂时刻 @ $label")
+    }
+
+    private fun selectThemeMode(mode: String) {
+        saveSettingsFromViews()
+        val cfg = repo.loadConfig().copy(themeMode = mode)
+        repo.saveConfig(cfg)
+        currentConfig = cfg
+        refreshThemeButtons(mode)
+        applyThemeMode(mode)
+        toast("外观主题已切换")
+    }
+
+    private fun refreshThemeButtons(mode: String) {
+        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
+        val buttons = mapOf(
+            CoreLogic.THEME_SYSTEM to themeSystemBtn,
+            CoreLogic.THEME_LIGHT to themeLightBtn,
+            CoreLogic.THEME_DARK to themeDarkBtn
+        )
+        buttons.forEach { (key, btn) ->
+            val selected = key == mode
+            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
+            btn.setTextColor(if (selected) Color.WHITE else mutedColor)
+        }
+    }
+
     private fun renderQaHistory(session: ClassSession) {
         val qaKey = "${session.id}:${session.qaHistory.size}:${session.qaHistory.lastOrNull()?.id.orEmpty()}"
         if (qaKey == renderedQaKey) return
@@ -1090,9 +1460,14 @@ class MainActivity : AppCompatActivity() {
             val bubble = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(if (isUser) Color.parseColor("#E3F2EC") else Color.parseColor("#F8FBFA"))
+                    setColor(
+                        ContextCompat.getColor(
+                            this@MainActivity,
+                            if (isUser) R.color.home_mint else R.color.home_card
+                        )
+                    )
                     cornerRadius = dpPx(12).toFloat()
-                    setStroke(dpPx(1), Color.parseColor(if (isUser) "#B8DDD0" else "#DCE8E2"))
+                    setStroke(dpPx(1), ContextCompat.getColor(this@MainActivity, R.color.home_border))
                 }
                 setPadding(dpPx(10), dpPx(8), dpPx(10), dpPx(8))
                 layoutParams = LinearLayout.LayoutParams(
@@ -1141,13 +1516,117 @@ class MainActivity : AppCompatActivity() {
         if (items == displayedTopics) return
         displayedTopics = items
         knowledgeMap.setTopics(items.map { it.title }) { index ->
-            val topic = items[index]
-            AlertDialog.Builder(this)
-                .setTitle(topic.title)
-                .setMessage("${topic.detail}\n\n来源 · ${topic.source}")
-                .setPositiveButton("关闭", null)
-                .show()
+            showTopicSheet(items[index])
         }
+    }
+
+    private fun showTopicSheet(topic: ClassroomTopics.Topic) {
+        val sheet = BottomSheetDialog(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_card)
+            setPadding(dpPx(18), dpPx(16), dpPx(18), dpPx(16))
+        }
+
+        content.addView(TextView(this).apply {
+            text = topic.title
+            textSize = 17f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+
+        content.addView(TextView(this).apply {
+            text = "来源 · ${topic.source}"
+            textSize = 11f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_badge)
+            setPadding(dpPx(8), dpPx(3), dpPx(8), dpPx(3))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dpPx(8)
+            layoutParams = lp
+        })
+
+        val detailBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dpPx(10)
+            layoutParams = lp
+        }
+        MarkdownNoteRenderer.render(
+            context = this,
+            container = detailBox,
+            markdown = topic.detail,
+            emptyPlaceholder = "课堂未提及更多细节"
+        )
+        content.addView(detailBox)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dpPx(14)
+            layoutParams = lp
+        }
+        val deepBtn = MaterialButton(this).apply {
+            text = "🧠 启发式深挖"
+            textSize = 13f
+            backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(this@MainActivity, R.color.home_primary)
+            )
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.surface))
+            cornerRadius = dpPx(12)
+            insetTop = 0
+            insetBottom = 0
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                sheet.dismiss()
+                deepDiveTopic(topic)
+            }
+        }
+        val closeBtn = MaterialButton(
+            this,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "关闭"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+            insetTop = 0
+            insetBottom = 0
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.marginStart = dpPx(8)
+            layoutParams = lp
+            setOnClickListener { sheet.dismiss() }
+        }
+        btnRow.addView(deepBtn)
+        btnRow.addView(closeBtn)
+        content.addView(btnRow)
+
+        val scroll = ScrollView(this).apply {
+            addView(content)
+        }
+        sheet.setContentView(scroll)
+        sheet.show()
+    }
+
+    private fun deepDiveTopic(topic: ClassroomTopics.Topic) {
+        switchTab("listen")
+        switchSubTab("summary")
+        setQaMode(CoreLogic.QA_MODE_SOCRATIC)
+        qaInput.setText("请用生活化类比和分步引导帮我讲透「${topic.title}」")
+        runAskOrEdit()
     }
 
     private fun renderAnchorsList(session: ClassSession) {
@@ -1368,30 +1847,46 @@ class MainActivity : AppCompatActivity() {
 
     private fun setSummaryViewMode(mode: String) {
         summaryViewMode = mode
-        val isDoc = mode == "doc"
-        summaryDocContainer.visibility = if (isDoc) View.VISIBLE else View.GONE
-        summaryMindContainer.visibility = if (isDoc) View.GONE else View.VISIBLE
+        summaryDocContainer.visibility = if (mode == "doc") View.VISIBLE else View.GONE
+        summaryMindContainer.visibility = if (mode == "mind") View.VISIBLE else View.GONE
+        summaryDeckContainer.visibility = if (mode == "deck") View.VISIBLE else View.GONE
         val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
-        summaryModeDocBtn.setBackgroundResource(if (isDoc) R.drawable.bg_segment_active else 0)
-        summaryModeDocBtn.setTextColor(if (isDoc) Color.WHITE else mutedColor)
-        summaryModeMindBtn.setBackgroundResource(if (!isDoc) R.drawable.bg_segment_active else 0)
-        summaryModeMindBtn.setTextColor(if (!isDoc) Color.WHITE else mutedColor)
-        if (!isDoc) {
+        val modeButtons = mapOf(
+            "doc" to summaryModeDocBtn,
+            "mind" to summaryModeMindBtn,
+            "deck" to summaryModeDeckBtn
+        )
+        modeButtons.forEach { (key, btn) ->
+            val selected = key == mode
+            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
+            btn.setTextColor(if (selected) Color.WHITE else mutedColor)
+        }
+        if (mode == "mind") {
             mindMapView.setMindNode(NoteFormatter.buildMindMap(LiveState.currentSession.value))
+        }
+        if (mode == "deck") {
+            renderedDeckKey = ""
+            renderStudyDeck(LiveState.currentSession.value)
         }
     }
 
-    private fun setQaMode(edit: Boolean) {
-        qaEditMode = edit
+    private fun setQaMode(mode: String) {
+        qaMode = mode
         val primary = ContextCompat.getColor(this, R.color.home_primary)
-        qaModeAskBtn.setBackgroundResource(if (!edit) R.drawable.bg_segment_active else R.drawable.bg_home_badge)
-        qaModeAskBtn.setTextColor(if (!edit) Color.WHITE else primary)
-        qaModeEditBtn.setBackgroundResource(if (edit) R.drawable.bg_segment_active else R.drawable.bg_home_badge)
-        qaModeEditBtn.setTextColor(if (edit) Color.WHITE else primary)
-        qaInput.hint = if (edit) {
-            "输入修改要求（如：把命令总结得更精简，增加易错点对比）"
-        } else {
-            "向本课提问（如：为什么需要 .PHONY？）"
+        val modeButtons = mapOf(
+            CoreLogic.QA_MODE_ASK to qaModeAskBtn,
+            CoreLogic.QA_MODE_SOCRATIC to qaModeSocraticBtn,
+            CoreLogic.QA_MODE_EDIT to qaModeEditBtn
+        )
+        modeButtons.forEach { (key, btn) ->
+            val selected = key == mode
+            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else R.drawable.bg_home_badge)
+            btn.setTextColor(if (selected) Color.WHITE else primary)
+        }
+        qaInput.hint = when (mode) {
+            CoreLogic.QA_MODE_EDIT -> "输入修改要求（如：把命令总结得更精简，增加易错点对比）"
+            CoreLogic.QA_MODE_SOCRATIC -> "说说哪里没想通（如：为什么这里要换元？）"
+            else -> "向本课提问（如：为什么需要 .PHONY？）"
         }
     }
 
@@ -1417,7 +1912,7 @@ class MainActivity : AppCompatActivity() {
         val dialog = Dialog(this, R.style.Theme_ClassRadar)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F3FAF6"))
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.home_chrome))
         }
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1541,7 +2036,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val editMode = qaEditMode
+        val mode = qaMode
+        val editMode = mode == CoreLogic.QA_MODE_EDIT
         qaInput.setText("")
         qaSendBtn.isEnabled = false
         qaSendBtn.text = "..."
@@ -1549,7 +2045,7 @@ class MainActivity : AppCompatActivity() {
         val sessionId = cur.id
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
-                DashScopeClient.askOrEditSession(currentConfig, cur, prompt, editMode)
+                DashScopeClient.askOrEditSession(currentConfig, cur, prompt, mode)
             }
             qaSendBtn.isEnabled = true
             qaSendBtn.text = "发送"
@@ -1903,7 +2399,9 @@ class MainActivity : AppCompatActivity() {
     private fun renderArchiveList() {
         archiveListLayout.removeAllViews()
         val query = archiveSearchInput.text.toString()
-        val matched = CoreLogic.searchSessions(repo.listSessions(), query)
+        val allSessions = repo.listSessions()
+        renderArchiveDashboard(allSessions)
+        val matched = CoreLogic.searchSessions(allSessions, query)
 
         if (matched.isEmpty()) {
             val empty = TextView(this).apply {
@@ -1936,7 +2434,15 @@ class MainActivity : AppCompatActivity() {
             }
             val metaTv = TextView(this).apply {
                 val datePart = session.updatedAt.take(16).replace('T', ' ')
-                text = "$datePart · ${session.segments.size} 段字幕 · ${session.anchors.size} 处图/PPT" +
+                val durationMin = session.audioDurationSec.coerceAtLeast(0) / 60
+                val masteredCards = session.flashcards.count { it.mastered }
+                val deckPart = if (session.flashcards.isNotEmpty()) {
+                    " · 闪卡 $masteredCards/${session.flashcards.size}"
+                } else {
+                    ""
+                }
+                text = "$datePart · 时长 $durationMin 分 · ${session.chapters.size} 章 · " +
+                    "${session.segments.size} 段字幕 · ${session.anchors.size} 处图/PPT$deckPart" +
                     if (session.summary.isNotBlank()) " · 已生成总结" else ""
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
@@ -1949,8 +2455,8 @@ class MainActivity : AppCompatActivity() {
                 val hitTv = TextView(this).apply {
                     text = "命中：$snippet"
                     textSize = 12.5f
-                    setTextColor(Color.parseColor("#1E40AF"))
-                    setBackgroundColor(Color.parseColor("#EFF6FF"))
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+                    setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.home_mint))
                     setPadding(16, 12, 16, 12)
                 }
                 card.addView(hitTv)
@@ -2000,6 +2506,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderArchiveDashboard(sessions: List<ClassSession>) {
+        val totalMinutes = sessions.sumOf { it.audioDurationSec.coerceAtLeast(0) } / 60
+        val masteredCards = sessions.sumOf { s -> s.flashcards.count { it.mastered } }
+        val totalCards = sessions.sumOf { s -> s.flashcards.size }
+        val chapterCount = sessions.sumOf { it.chapters.size }
+        archiveDashboardStats.text = "累计 ${sessions.size} 节课 · 总录音 $totalMinutes 分钟 · " +
+            "已掌握闪卡 $masteredCards/$totalCards 张 · 共 $chapterCount 个章节"
+    }
+
     private fun loadSettingsIntoViews() {
         currentConfig = repo.loadConfig()
         selectedChunkSec = currentConfig.chunkSec
@@ -2013,6 +2528,7 @@ class MainActivity : AppCompatActivity() {
         cfgAutoPptSwitch.isChecked = currentConfig.autoCapturePpt
         cfgLiveSummarySwitch.isChecked = currentConfig.liveSummaryEnabled
         refreshChunkButtons()
+        refreshThemeButtons(currentConfig.themeMode)
     }
 
     private fun readSettingsDraft(): AppConfig {
@@ -2029,7 +2545,8 @@ class MainActivity : AppCompatActivity() {
             vibrate = cfgVibrateSwitch.isChecked,
             autoCapturePpt = cfgAutoPptSwitch.isChecked,
             liveSummaryEnabled = cfgLiveSummarySwitch.isChecked,
-            liveSummaryIntervalMin = currentConfig.liveSummaryIntervalMin
+            liveSummaryIntervalMin = currentConfig.liveSummaryIntervalMin,
+            themeMode = currentConfig.themeMode
         )
     }
 

@@ -24,7 +24,8 @@ class FloatingOverlayController(
     private val onOpenCamera: () -> Unit,
     private val onMarkKey: () -> Unit,
     private val onOpenHome: () -> Unit,
-    private val onCloseOverlay: () -> Unit
+    private val onCloseOverlay: () -> Unit,
+    private val onMarkConfused: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -113,14 +114,33 @@ class FloatingOverlayController(
             val btnRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, dp(8))
+                layoutParams = LinearLayout.LayoutParams(dp(316), LinearLayout.LayoutParams.WRAP_CONTENT)
             }
-            btnRow.addView(makeMiniBtn("🖼️ 截PPT", "#2563EB", heightDp = 36) { onCapturePpt() })
-            btnRow.addView(spacer(dp(6)))
-            btnRow.addView(makeMiniBtn("📷 拍板书", "#059669", heightDp = 36) { onOpenCamera() })
-            btnRow.addView(spacer(dp(6)))
-            btnRow.addView(makeMiniBtn("🔖 标重点", "#D97706", heightDp = 36) { onMarkKey() })
-            btnRow.addView(spacer(dp(6)))
-            btnRow.addView(makeMiniBtn("↙ 主页", "#475569", heightDp = 36) { onOpenHome() })
+            val actionBtnParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            val actionLabels = listOf(
+                Triple("🖼️PPT", "#2563EB", onCapturePpt),
+                Triple("📷板书", "#059669", onOpenCamera),
+                Triple("🔖重点", "#D97706", onMarkKey),
+                Triple("❓不懂", "#7C3AED", onMarkConfused),
+                Triple("↙主页", "#475569", onOpenHome)
+            )
+            actionLabels.forEachIndexed { index, item ->
+                if (index > 0) btnRow.addView(spacer(dp(4)))
+                val btn = makeMiniBtn(
+                    label = item.first,
+                    bgHex = item.second,
+                    heightDp = 36,
+                    hPadDp = 2,
+                    textSize = 10.5f,
+                    onClick = item.third
+                )
+                btn.layoutParams = LinearLayout.LayoutParams(
+                    actionBtnParams.width,
+                    actionBtnParams.height,
+                    actionBtnParams.weight
+                )
+                btnRow.addView(btn)
+            }
 
             val captionTv = TextView(context).apply {
                 text = "等待语音或点击截PPT/拍板书..."
@@ -283,16 +303,26 @@ class FloatingOverlayController(
         }
     }
 
-    private fun makeMiniBtn(label: String, bgHex: String, heightDp: Int, onClick: () -> Unit): TextView =
+    private fun makeMiniBtn(
+        label: String,
+        bgHex: String,
+        heightDp: Int,
+        hPadDp: Int = 10,
+        textSize: Float = 11.5f,
+        onClick: () -> Unit
+    ): TextView =
         TextView(context).apply {
             text = label
             setTextColor(Color.WHITE)
-            textSize = 11.5f
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, textSize)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
             paint.isFakeBoldText = true
             gravity = Gravity.CENTER
             minHeight = dp(heightDp)
             background = makeBox(bgHex, 10f, null, 0f)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(hPadDp), dp(4), dp(hPadDp), dp(4))
             setOnClickListener { onClick() }
         }
 

@@ -186,12 +186,12 @@ object DashScopeClient {
         config: AppConfig,
         session: ClassSession,
         userPrompt: String,
-        editMode: Boolean
+        mode: String
     ): Result<String> {
         if (config.apiKey.isBlank()) {
             return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
         }
-        val (sys, usr) = CoreLogic.buildFollowUpPrompt(session, userPrompt, editMode)
+        val (sys, usr) = CoreLogic.buildFollowUpPrompt(session, userPrompt, mode)
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", sys))
             .put(JSONObject().put("role", "user").put("content", usr))
@@ -203,6 +203,44 @@ object DashScopeClient {
 
         return postChatCompletions(config, payload, readTimeoutMs = 60_000)
             .map { extractAssistantText(it) }
+    }
+
+    fun askOrEditSession(
+        config: AppConfig,
+        session: ClassSession,
+        userPrompt: String,
+        editMode: Boolean
+    ): Result<String> =
+        askOrEditSession(
+            config,
+            session,
+            userPrompt,
+            if (editMode) CoreLogic.QA_MODE_EDIT else CoreLogic.QA_MODE_ASK
+        )
+
+    fun generateStudyDeck(config: AppConfig, session: ClassSession): Result<CoreLogic.StudyDeck> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
+        }
+        val (sys, usr) = CoreLogic.buildStudyDeckPrompt(session)
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", sys))
+            .put(JSONObject().put("role", "user").put("content", usr))
+
+        val payload = JSONObject()
+            .put("model", config.chatModel)
+            .put("temperature", 0.25)
+            .put("messages", messages)
+
+        return postChatCompletions(config, payload, readTimeoutMs = 60_000)
+            .map { extractAssistantText(it) }
+            .mapCatching { raw ->
+                val deck = CoreLogic.parseStudyDeckResponse(raw)
+                if (deck.flashcards.isEmpty() && deck.quizQuestions.isEmpty()) {
+                    throw IllegalStateException("未能从模型返回中解析出闪卡或自测题，请重试")
+                }
+                deck
+            }
     }
 
     private fun postChatCompletions(

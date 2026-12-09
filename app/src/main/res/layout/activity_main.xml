@@ -298,6 +298,21 @@
                             android:textSize="12sp" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/markConfusedBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="40dp"
+                            android:paddingHorizontal="10dp"
+                            android:text="❓ 不懂"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp"
+                            app:cornerRadius="14dp" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/recordButton"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -318,15 +333,11 @@
                             app:iconTint="@color/surface" />
                     </LinearLayout>
 
-                    <ProgressBar
+                    <com.classradar.app.ui.LiveWaveformView
                         android:id="@+id/micLevelBar"
-                        style="?android:attr/progressBarStyleHorizontal"
                         android:layout_width="match_parent"
-                        android:layout_height="4dp"
+                        android:layout_height="26dp"
                         android:layout_marginTop="8dp"
-                        android:max="100"
-                        android:progress="0"
-                        android:progressTint="@color/home_primary"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -905,24 +916,85 @@
                                 android:textColor="@color/home_muted"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/summaryModeDeckBtn"
+                                android:layout_width="wrap_content"
+                                android:layout_height="26dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:paddingHorizontal="8dp"
+                                android:text="闪卡/测验"
+                                android:textColor="@color/home_muted"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Chapter Overview Strip -->
-                    <HorizontalScrollView
-                        android:id="@+id/summaryTimelineScroll"
+                    <!-- One-glance overview card: stats + chapter strip -->
+                    <LinearLayout
+                        android:id="@+id/summaryOverviewCard"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:scrollbars="none"
+                        android:background="@drawable/bg_home_card"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="10dp"
+                        android:paddingTop="9dp"
+                        android:paddingBottom="9dp"
                         android:visibility="gone">
 
                         <LinearLayout
-                            android:id="@+id/summaryTimelineRow"
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="horizontal" />
-                    </HorizontalScrollView>
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/summaryOverviewTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="一图速览"
+                                android:textColor="@color/home_ink"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/summaryOverviewStats"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:background="@drawable/bg_home_badge"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="3dp"
+                                android:text="0 个章节"
+                                android:textColor="@color/home_primary"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Chapter Overview Strip -->
+                        <HorizontalScrollView
+                            android:id="@+id/summaryTimelineScroll"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:scrollbars="none"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:id="@+id/summaryTimelineRow"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+                    </LinearLayout>
 
                     <!-- Document View Container -->
                     <LinearLayout
@@ -1057,6 +1129,191 @@
                         </LinearLayout>
                     </LinearLayout>
 
+                    <!-- Flashcards & Quiz View Container -->
+                    <LinearLayout
+                        android:id="@+id/summaryDeckContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/deckStatsText"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:lineSpacingMultiplier="1.25"
+                                android:text="闪卡 0/0 已掌握 · 自测 0/0"
+                                android:textColor="@color/home_muted"
+                                android:textSize="11.5sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/generateDeckBtn"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="36dp"
+                                android:layout_marginStart="6dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="✨ 生成闪卡与自测"
+                                android:textColor="@color/home_primary"
+                                android:textSize="11.5sp"
+                                app:cornerRadius="10dp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/deckEmptyState"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/bg_input"
+                            android:lineSpacingMultiplier="1.35"
+                            android:padding="12dp"
+                            android:text="还没有闪卡与自测题。点上方「✨ 生成闪卡与自测」，AI 会把本节要点变成主动回忆卡片和四选一自测。"
+                            android:textColor="@color/home_muted"
+                            android:textSize="12.5sp" />
+
+                        <LinearLayout
+                            android:id="@+id/flashcardSection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:id="@+id/flashcardCard"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:background="@drawable/bg_input"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:minHeight="132dp"
+                                android:orientation="vertical"
+                                android:padding="12dp">
+
+                                <TextView
+                                    android:id="@+id/flashcardFaceChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:paddingHorizontal="8dp"
+                                    android:paddingVertical="3dp"
+                                    android:text="正面 · 问题"
+                                    android:textColor="@color/home_primary"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/flashcardContentText"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:lineSpacingMultiplier="1.4"
+                                    android:minHeight="66dp"
+                                    android:text=""
+                                    android:textColor="@color/home_ink"
+                                    android:textSize="14.5sp" />
+
+                                <TextView
+                                    android:id="@+id/flashcardSourceText"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:text=""
+                                    android:textColor="@color/home_muted"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/flashcardPrevBtn"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="32dp"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="上一张"
+                                    android:textColor="@color/home_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/flashcardProgressText"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:gravity="center"
+                                    android:text="1 / 1"
+                                    android:textColor="@color/home_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/flashcardMasterBtn"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="32dp"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="待复习"
+                                    android:textColor="@color/home_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/flashcardNextBtn"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="32dp"
+                                    android:layout_marginStart="6dp"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="下一张"
+                                    android:textColor="@color/home_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/quizHeaderLabel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="随堂四选一自测"
+                            android:textColor="@color/home_ink"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/quizListLayout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="vertical" />
+                    </LinearLayout>
+
                     <!-- Lecture AI Q&A & Summary Rewrite Section -->
                     <View
                         android:layout_width="match_parent"
@@ -1091,6 +1348,21 @@
                             android:paddingHorizontal="9dp"
                             android:text="提问"
                             android:textColor="@color/surface"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/qaModeSocraticBtn"
+                            android:layout_width="wrap_content"
+                            android:layout_height="26dp"
+                            android:layout_marginStart="6dp"
+                            android:background="@drawable/bg_home_badge"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:text="启发讲"
+                            android:textColor="@color/home_primary"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1162,6 +1434,35 @@
             android:padding="12dp"
             android:visibility="gone">
 
+            <LinearLayout
+                android:id="@+id/archiveDashboardCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_home_card"
+                android:orientation="vertical"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="10dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="📊 学习仪表盘"
+                    android:textColor="@color/home_ink"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/archiveDashboardStats"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingMultiplier="1.3"
+                    android:text="累计 0 节课 · 总录音 0 分钟 · 已掌握闪卡 0 张"
+                    android:textColor="@color/home_muted"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
             <EditText
                 android:id="@+id/archiveSearchInput"
                 android:layout_width="match_parent"
@@ -1199,6 +1500,80 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="🌗 外观主题"
+                        android:textColor="@color/ink"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="晚自习切到深色夜间，白天回到浅色护眼"
+                        android:textColor="@color/muted"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_segment_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp">
+
+                        <TextView
+                            android:id="@+id/themeSystemBtn"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_segment_active"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="跟随系统"
+                            android:textColor="@color/surface"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/themeLightBtn"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="浅色护眼"
+                            android:textColor="@color/home_muted"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/themeDarkBtn"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="深色夜间"
+                            android:textColor="@color/home_muted"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"

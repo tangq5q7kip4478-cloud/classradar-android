@@ -22,7 +22,9 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.view.animation.LinearInterpolator
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -43,19 +45,27 @@ class KnowledgeMapView @JvmOverloads constructor(
     )
     private val labelSizes = listOf(26f, 19f, 17f, 19f, 17f, 15f, 15f)
     private val stackedOrder = listOf(1, 5, 2, 0, 4, 6, 3)
-    private val brand = Color.rgb(24, 102, 91)
-    private val labelColor = Color.rgb(41, 91, 82)
+    private val themePrimary = ContextCompat.getColor(context, R.color.home_primary)
+    private val themeInk = ContextCompat.getColor(context, R.color.home_ink)
+    private val themeMuted = ContextCompat.getColor(context, R.color.home_muted)
+    private val brand = themePrimary
+    private val labelColor = themeInk
+    private val dotColor = themeMuted
     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(26, 24, 102, 91)
+        color = withAlpha(themePrimary, 30)
     }
     private val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(39, 24, 102, 91)
+        color = withAlpha(themePrimary, 44)
         style = Paint.Style.STROKE
         strokeWidth = dp(1).toFloat()
         pathEffect = DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(5).toFloat()), 0f)
     }
     private val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(67, 24, 102, 91)
+        color = withAlpha(themePrimary, 72)
+        strokeWidth = dp(1).toFloat()
+    }
+    private val linkPaintSoft = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = withAlpha(themePrimary, 28)
         strokeWidth = dp(1).toFloat()
     }
     private val nodePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -110,7 +120,7 @@ class KnowledgeMapView @JvmOverloads constructor(
                 setPadding(dp(3), dp(2), dp(3), dp(14))
                 isFocusable = true
                 background = RippleDrawable(
-                    ColorStateList.valueOf(Color.argb(36, 24, 102, 91)),
+                    ColorStateList.valueOf(withAlpha(themePrimary, 36)),
                     null,
                     GradientDrawable().apply {
                         setColor(Color.WHITE)
@@ -295,19 +305,37 @@ class KnowledgeMapView @JvmOverloads constructor(
         val lead = getChildAt(0)
         val leadX = lead.left + lead.width / 2f + orbitX[0]
         val leadY = lead.bottom - dp(6) + orbitY[0]
+        val startOffset = dp(8).toFloat()
         for (index in 1 until childCount) {
             val child = getChildAt(index)
             val x = child.left + child.width / 2f + orbitX[index]
             val y = child.bottom - dp(6) + orbitY[index]
-            canvas.drawLine(leadX, leadY, x, y, linkPaint)
-            nodePaint.color = labelColor
+            val dx = x - leadX
+            val dy = y - leadY
+            val distance = hypot(dx, dy)
+            val startX: Float
+            val startY: Float
+            if (distance > startOffset) {
+                startX = leadX + dx / distance * startOffset
+                startY = leadY + dy / distance * startOffset
+            } else {
+                startX = leadX
+                startY = leadY
+            }
+            // 向上走的连线会横穿主标题文字，降低透明度让文字保持清晰。
+            val paint = if (startY < leadY) linkPaintSoft else linkPaint
+            canvas.drawLine(startX, startY, x, y, paint)
+            nodePaint.color = dotColor
             canvas.drawCircle(x, y, dp(2).toFloat(), nodePaint)
         }
-        nodePaint.color = Color.argb(38, 24, 102, 91)
+        nodePaint.color = withAlpha(themePrimary, 40)
         canvas.drawCircle(leadX, leadY, dp(7).toFloat(), nodePaint)
         nodePaint.color = brand
         canvas.drawCircle(leadX, leadY, dp(4).toFloat(), nodePaint)
     }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 }

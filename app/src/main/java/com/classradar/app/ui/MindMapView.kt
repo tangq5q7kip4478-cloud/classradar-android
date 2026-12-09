@@ -1,6 +1,7 @@
 package com.classradar.app.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -31,40 +32,49 @@ class MindMapView @JvmOverloads constructor(
     )
 
     private val density = resources.displayMetrics.density
-    private val rootBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#18665B") }
-    private val branchBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6F4EE") }
-    private val leafBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    private val canvasColor = Color.parseColor(if (night) "#111D1B" else "#F4FAF7")
+    private val rootBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor(if (night) "#2EB8A0" else "#18665B")
+    }
+    private val branchBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor(if (night) "#1D3732" else "#E6F4EE")
+    }
+    private val leafBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor(if (night) "#162421" else "#FFFFFF")
+    }
     private val branchBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
-        color = Color.parseColor("#8BC4B6")
+        color = Color.parseColor(if (night) "#2F4F47" else "#8BC4B6")
     }
     private val leafBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
-        color = Color.parseColor("#CFE1DA")
+        color = Color.parseColor(if (night) "#273E38" else "#CFE1DA")
     }
     private val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * density
-        color = Color.parseColor("#78B3A6")
+        color = Color.parseColor(if (night) "#2EB8A0" else "#78B3A6")
     }
     private val rootTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = Color.parseColor(if (night) "#0E1715" else "#FFFFFF")
         textSize = 13.5f * density
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
     private val branchTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#143934")
+        color = Color.parseColor(if (night) "#E6F4EE" else "#143934")
         textSize = 12.5f * density
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
     private val leafTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#2A4A43")
+        color = Color.parseColor(if (night) "#BBD8CE" else "#2A4A43")
         textSize = 11.5f * density
     }
     private val bgGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(26, 24, 102, 91)
+        color = if (night) Color.argb(28, 46, 184, 160) else Color.argb(26, 24, 102, 91)
     }
 
     private val rect = RectF()
@@ -150,7 +160,7 @@ class MindMapView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.parseColor("#F4FAF7"))
+        canvas.drawColor(canvasColor)
         val step = (18f * density).roundToInt().coerceAtLeast(12)
         for (gx in step until width step step) {
             for (gy in step until height step step) {

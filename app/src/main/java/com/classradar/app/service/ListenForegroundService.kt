@@ -55,6 +55,7 @@ class ListenForegroundService : Service() {
         const val ACTION_STOP_PROJECTION = "com.classradar.app.STOP_PROJECTION"
         const val ACTION_CAPTURE_SCREEN_PPT = "com.classradar.app.CAPTURE_SCREEN_PPT"
         const val ACTION_MARK_KEY_MOMENT = "com.classradar.app.MARK_KEY_MOMENT"
+        const val ACTION_MARK_CONFUSED = "com.classradar.app.MARK_CONFUSED"
         const val ACTION_TOGGLE_OVERLAY = "com.classradar.app.TOGGLE_OVERLAY"
         const val ACTION_SHOW_OVERLAY = "com.classradar.app.SHOW_OVERLAY"
         const val ACTION_TRIGGER_LIVE_CHAPTER = "com.classradar.app.TRIGGER_LIVE_CHAPTER"
@@ -130,7 +131,8 @@ class ListenForegroundService : Service() {
             onOpenCamera = { openMainForCamera() },
             onMarkKey = { markKeyMomentAnchor() },
             onOpenHome = { openMainHome() },
-            onCloseOverlay = { hideOverlayAndStopIfIdle() }
+            onCloseOverlay = { hideOverlayAndStopIfIdle() },
+            onMarkConfused = { markConfusedMomentAnchor() }
         )
     }
 
@@ -162,6 +164,7 @@ class ListenForegroundService : Service() {
             }
             ACTION_CAPTURE_SCREEN_PPT -> captureScreenPptAnchor()
             ACTION_MARK_KEY_MOMENT -> markKeyMomentAnchor()
+            ACTION_MARK_CONFUSED -> markConfusedMomentAnchor()
             ACTION_TOGGLE_OVERLAY -> {
                 if (overlayController?.isShowing == true) {
                     hideOverlayAndStopIfIdle()
@@ -468,6 +471,47 @@ class ListenForegroundService : Service() {
         val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
         LiveState.currentSession.value = saved
         LiveState.latestCaption.value = "🔖 已标记重点时刻 @ $label"
+        triggerShortVibrate()
+    }
+
+    private fun markConfusedMomentAnchor() {
+        val timeSec = currentElapsedSec()
+        val label = CoreLogic.formatClock(timeSec)
+        val cur = LiveState.currentSession.value
+        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+
+        val snapshot = if (mediaProjection != null) {
+            synchronized(frameLock) {
+                latestFrameBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
+                    bmp.config?.let { cfg -> bmp.copy(cfg, false) } ?: bmp.copy(Bitmap.Config.ARGB_8888, false)
+                }
+            }
+        } else {
+            null
+        }
+
+        var imagePath = ""
+        if (snapshot != null) {
+            try {
+                imagePath = repo.saveBitmapAsJpeg(snapshot, "confused_mark").absolutePath
+            } catch (_: Throwable) {
+            } finally {
+                snapshot.recycle()
+            }
+        }
+
+        val anchor = VisualAnchor(
+            id = "anc-${System.currentTimeMillis()}",
+            timeSec = timeSec,
+            timeLabel = label,
+            kind = "confused_mark",
+            imagePath = imagePath,
+            caption = "没听懂 · 待课后重点拆解",
+            linkedTranscript = linked
+        )
+        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
+        LiveState.currentSession.value = saved
+        LiveState.latestCaption.value = "❓ 已标记不懂时刻 @ $label"
         triggerShortVibrate()
     }
 

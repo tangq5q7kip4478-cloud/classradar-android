@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0E1715</color>
+    <color name="surface">#162421</color>
+    <color name="ink">#E6F4EE</color>
+    <color name="muted">#8EB0A6</color>
+    <color name="border">#273E38</color>
+    <color name="primary">#2EB8A0</color>
+    <color name="red">#F87171</color>
+    <color name="red_soft">#3B1D1E</color>
+    <color name="green">#34D399</color>
+    <color name="amber">#FBBF24</color>
+    <color name="amber_soft">#3A2E14</color>
+</resources>

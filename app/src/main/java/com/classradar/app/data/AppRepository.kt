@@ -6,8 +6,10 @@ import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
 import com.classradar.app.core.CoreLogic.ClassSession
+import com.classradar.app.core.CoreLogic.Flashcard
 import com.classradar.app.core.CoreLogic.LiveChapter
 import com.classradar.app.core.CoreLogic.QaMessage
+import com.classradar.app.core.CoreLogic.QuizQuestion
 import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,7 +117,8 @@ class AppRepository(context: Context) {
             vibrate = prefs.getBoolean("vibrate", true),
             autoCapturePpt = prefs.getBoolean("autoCapturePpt", false),
             liveSummaryEnabled = prefs.getBoolean("liveSummaryEnabled", true),
-            liveSummaryIntervalMin = prefs.getInt("liveSummaryIntervalMin", 3).coerceIn(1, 15)
+            liveSummaryIntervalMin = prefs.getInt("liveSummaryIntervalMin", 3).coerceIn(1, 15),
+            themeMode = prefs.getString("themeMode", CoreLogic.THEME_SYSTEM) ?: CoreLogic.THEME_SYSTEM
         )
     }
 
@@ -133,6 +136,7 @@ class AppRepository(context: Context) {
             .putBoolean("autoCapturePpt", cfg.autoCapturePpt)
             .putBoolean("liveSummaryEnabled", cfg.liveSummaryEnabled)
             .putInt("liveSummaryIntervalMin", cfg.liveSummaryIntervalMin.coerceIn(1, 15))
+            .putString("themeMode", cfg.themeMode.ifBlank { CoreLogic.THEME_SYSTEM })
             .apply()
     }
 
@@ -252,6 +256,33 @@ class AppRepository(context: Context) {
             )
         }
 
+        val fcArr = JSONArray()
+        s.flashcards.forEach { fc ->
+            fcArr.put(
+                JSONObject()
+                    .put("id", fc.id)
+                    .put("front", fc.front)
+                    .put("back", fc.back)
+                    .put("sourceHint", fc.sourceHint)
+                    .put("mastered", fc.mastered)
+            )
+        }
+
+        val quizArr = JSONArray()
+        s.quizQuestions.forEach { q ->
+            val opts = JSONArray()
+            q.options.forEach { opts.put(it) }
+            quizArr.put(
+                JSONObject()
+                    .put("id", q.id)
+                    .put("question", q.question)
+                    .put("options", opts)
+                    .put("correctIndex", q.correctIndex)
+                    .put("explanation", q.explanation)
+                    .put("selectedIndex", q.selectedIndex)
+            )
+        }
+
         return JSONObject()
             .put("id", s.id)
             .put("courseTitle", s.courseTitle)
@@ -267,6 +298,8 @@ class AppRepository(context: Context) {
             .put("audioDurationSec", s.audioDurationSec)
             .put("summaryTemplate", s.summaryTemplate)
             .put("qaHistory", qaArr)
+            .put("flashcards", fcArr)
+            .put("quizQuestions", quizArr)
     }
 
     private fun sessionFromJson(obj: JSONObject): ClassSession {
@@ -356,6 +389,39 @@ class AppRepository(context: Context) {
             )
         }
 
+        val fcArr = obj.optJSONArray("flashcards") ?: JSONArray()
+        val flashcards = ArrayList<Flashcard>(fcArr.length())
+        for (i in 0 until fcArr.length()) {
+            val o = fcArr.getJSONObject(i)
+            flashcards.add(
+                Flashcard(
+                    id = o.optString("id"),
+                    front = o.optString("front"),
+                    back = o.optString("back"),
+                    sourceHint = o.optString("sourceHint"),
+                    mastered = o.optBoolean("mastered", false)
+                )
+            )
+        }
+
+        val quizArr = obj.optJSONArray("quizQuestions") ?: JSONArray()
+        val quizQuestions = ArrayList<QuizQuestion>(quizArr.length())
+        for (i in 0 until quizArr.length()) {
+            val o = quizArr.getJSONObject(i)
+            val optArr = o.optJSONArray("options") ?: JSONArray()
+            val options = (0 until optArr.length()).map { optArr.getString(it) }
+            quizQuestions.add(
+                QuizQuestion(
+                    id = o.optString("id"),
+                    question = o.optString("question"),
+                    options = options,
+                    correctIndex = o.optInt("correctIndex", 0),
+                    explanation = o.optString("explanation"),
+                    selectedIndex = o.optInt("selectedIndex", -1)
+                )
+            )
+        }
+
         return ClassSession(
             id = obj.optString("id"),
             courseTitle = obj.optString("courseTitle", "未命名课堂"),
@@ -370,7 +436,9 @@ class AppRepository(context: Context) {
             audioPath = obj.optString("audioPath"),
             audioDurationSec = obj.optInt("audioDurationSec"),
             summaryTemplate = obj.optString("summaryTemplate", CoreLogic.TEMPLATE_EXAM),
-            qaHistory = qaHistory
+            qaHistory = qaHistory,
+            flashcards = flashcards,
+            quizQuestions = quizQuestions
         )
     }
 }
