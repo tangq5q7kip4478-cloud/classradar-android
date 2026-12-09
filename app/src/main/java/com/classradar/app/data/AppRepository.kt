@@ -1,7 +1,11 @@
 package com.classradar.app.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
@@ -72,6 +76,132 @@ class AppRepository(context: Context) {
     fun audioFileForSession(sessionId: String): File {
         val safe = sessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         return File(audioDir(), "$safe.wav")
+    }
+
+    fun exportAudioToPublicDownloads(
+        sourceFile: File,
+        courseTitle: String,
+        sessionId: String
+    ): Result<String> {
+        if (!sourceFile.exists() || sourceFile.length() <= 44L) {
+            return Result.failure(IllegalStateException("暂无可导出的有效录音文件"))
+        }
+        val displayName = CoreLogic.buildSafeAudioFileName(courseTitle, sessionId)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = appCtx.contentResolver
+                val relPath = "${Environment.DIRECTORY_DOWNLOADS}/ClassRadar/"
+                val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+
+                var existingUri: android.net.Uri? = null
+                val projection = arrayOf(MediaStore.MediaColumns._ID)
+                val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+                resolver.query(collection, projection, selection, arrayOf(displayName, relPath), null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        existingUri = android.content.ContentUris.withAppendedId(collection, id)
+                    }
+                }
+
+                if (existingUri != null) {
+                    resolver.openOutputStream(existingUri!!, "wt")?.use { out ->
+                        sourceFile.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: return Result.failure(IllegalStateException("无法写入下载目录"))
+                } else {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(collection, values)
+                        ?: return Result.failure(IllegalStateException("无法创建下载目录音频文件"))
+                    try {
+                        resolver.openOutputStream(uri)?.use { out ->
+                            sourceFile.inputStream().use { inp -> inp.copyTo(out) }
+                        } ?: throw IllegalStateException("无法打开下载目录输出流")
+                        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                        resolver.update(uri, done, null, null)
+                    } catch (e: Throwable) {
+                        resolver.delete(uri, null, null)
+                        throw e
+                    }
+                }
+                Result.success("Download/ClassRadar/$displayName")
+            } else {
+                val outDir = File(appCtx.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: appCtx.filesDir, "ClassRadar")
+                if (!outDir.exists()) outDir.mkdirs()
+                val outFile = File(outDir, displayName)
+                sourceFile.inputStream().use { inp ->
+                    FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                }
+                Result.success(outFile.absolutePath)
+            }
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
+
+    @Synchronized
+    fun exportBackupJson(extraSession: ClassSession? = null): String {
+        val existing = listSessions()
+        val hasExtraContent = extraSession != null && (
+            extraSession.segments.isNotEmpty() ||
+                extraSession.anchors.isNotEmpty() ||
+                extraSession.chapters.isNotEmpty() ||
+                extraSession.summary.isNotBlank() ||
+                extraSession.extraNotes.isNotBlank() ||
+                extraSession.flashcards.isNotEmpty()
+            )
+        val all = if (hasExtraContent && extraSession != null) {
+            CoreLogic.mergeSessions(existing, listOf(extraSession)).merged
+        } else {
+            existing
+        }
+        val arr = JSONArray()
+        all.forEach { arr.put(sessionToJson(it)) }
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        return JSONObject()
+            .put("app", "ClassRadar")
+            .put("schemaVersion", 1)
+            .put("exportedAt", isoFmt.format(Date()))
+            .put("sessions", arr)
+            .toString(2)
+    }
+
+    @Synchronized
+    fun importBackupJson(rawJson: String): Result<CoreLogic.BackupMergeResult> {
+        if (rawJson.isBlank()) {
+            return Result.failure(IllegalArgumentException("备份文件为空"))
+        }
+        return try {
+            val trimmed = rawJson.trim()
+            val arr = when {
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                trimmed.startsWith('\u007B') -> {
+                    val root = JSONObject(trimmed)
+                    root.optJSONArray("sessions")
+                        ?: return Result.failure(IllegalArgumentException("备份文件缺少 sessions 字段"))
+                }
+                else -> return Result.failure(IllegalArgumentException("不是有效的 JSON 备份文件"))
+            }
+            val incoming = ArrayList<ClassSession>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val parsed = sessionFromJson(obj)
+                if (parsed.id.isNotBlank()) {
+                    incoming.add(parsed)
+                }
+            }
+            if (incoming.isEmpty()) {
+                return Result.failure(IllegalArgumentException("备份文件中未发现可恢复的课堂记录"))
+            }
+            val result = CoreLogic.mergeSessions(listSessions(), incoming)
+            writeSessions(result.merged)
+            Result.success(result)
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("备份文件解析失败：${e.message}"))
+        }
     }
 
     fun saveBitmapAsJpeg(bitmap: Bitmap, prefix: String, maxSide: Int = 1280, quality: Int = 78): File {

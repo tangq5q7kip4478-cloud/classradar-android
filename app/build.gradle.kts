@@ -11,11 +11,28 @@ android {
         applicationId = "com.classradar.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.4.1"
+    }
+
+    signingConfigs {
+        val ksPath = System.getenv("SIGNING_KEYSTORE_FILE")
+        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            create("stable") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("stable")?.let {
+                signingConfig = it
+            }
+        }
         release {
             isMinifyEnabled = false
         }

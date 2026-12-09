@@ -336,6 +336,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val createBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            exportBackupToUri(uri)
+        }
+    }
+
+    private val openBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importBackupFromUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         repo = AppRepository(this)
@@ -516,6 +532,15 @@ class MainActivity : AppCompatActivity() {
         audioBack5Btn.setOnClickListener { nudgeAudioByMs(-5000) }
         audioFwd5Btn.setOnClickListener { nudgeAudioByMs(5000) }
         audioSpeedBtn.setOnClickListener { cycleAudioSpeed() }
+        findViewById<TextView>(R.id.audioExportBtn).setOnClickListener { exportCurrentAudioToDownloads() }
+        findViewById<TextView>(R.id.audioShareBtn).setOnClickListener { shareCurrentAudioFile() }
+        findViewById<MaterialButton>(R.id.exportBackupBtn).setOnClickListener {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            createBackupLauncher.launch("ClassRadar-backup-$stamp.json")
+        }
+        findViewById<MaterialButton>(R.id.importBackupBtn).setOnClickListener {
+            openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
         audioSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
@@ -2580,6 +2605,83 @@ class MainActivity : AppCompatActivity() {
             putExtra(Intent.EXTRA_TEXT, md)
         }
         startActivity(Intent.createChooser(sendIntent, "分享或导出课堂笔记"))
+    }
+
+    private fun exportCurrentAudioToDownloads() {
+        val session = LiveState.currentSession.value
+        if (!hasLocalAudio(session)) {
+            toast("本节暂无本地录音文件")
+            return
+        }
+        val source = File(session.audioPath)
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repo.exportAudioToPublicDownloads(source, session.courseTitle, session.id)
+            }
+            res.onSuccess { dest ->
+                toast("已保存至文件管理：$dest")
+            }.onFailure { err ->
+                toast("导出录音失败：${err.message}")
+            }
+        }
+    }
+
+    private fun shareCurrentAudioFile() {
+        val session = LiveState.currentSession.value
+        if (!hasLocalAudio(session)) {
+            toast("本节暂无本地录音文件")
+            return
+        }
+        val file = File(session.audioPath)
+        try {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/wav"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, session.courseTitle)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "分享课堂录音 (.wav)"))
+        } catch (e: Exception) {
+            toast("无法分享录音：${e.message}")
+        }
+    }
+
+    private fun exportBackupToUri(uri: Uri) {
+        val cur = LiveState.currentSession.value
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = repo.exportBackupJson(cur)
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("无法打开目标文件")
+                }
+            }
+            res.onSuccess {
+                toast("已导出全部课堂归档备份")
+            }.onFailure { err ->
+                toast("导出备份失败：${err.message}")
+            }
+        }
+    }
+
+    private fun importBackupFromUri(uri: Uri) {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val raw = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    ?: return@withContext Result.failure<CoreLogic.BackupMergeResult>(
+                        IllegalStateException("无法读取所选文件")
+                    )
+                repo.importBackupJson(raw)
+            }
+            res.onSuccess { merged ->
+                renderArchiveList()
+                toast("已恢复归档：新增 ${merged.added} 节，更新 ${merged.updated} 节（共 ${merged.merged.size} 节）")
+            }.onFailure { err ->
+                toast(err.message ?: "导入备份失败")
+            }
+        }
     }
 
     private fun triggerQuickVibrate() {

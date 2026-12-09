@@ -104,6 +104,12 @@ object CoreLogic {
         val quizQuestions: List<QuizQuestion>
     )
 
+    data class BackupMergeResult(
+        val merged: List<ClassSession>,
+        val added: Int,
+        val updated: Int
+    )
+
     data class ClassSession(
         val id: String,
         val courseTitle: String,
@@ -144,6 +150,46 @@ object CoreLogic {
         val mins = s / 60
         val rem = s % 60
         return "%02d:%02d".format(mins, rem)
+    }
+
+    fun buildSafeAudioFileName(courseTitle: String, sessionId: String): String {
+        val cleanTitle = courseTitle
+            .replace(Regex("""[\\/:*?"<>|\r\n\t]+"""), " ")
+            .replace(Regex("""\s+"""), "_")
+            .trim('_', '.', ' ')
+            .take(28)
+            .ifBlank { "课堂录音" }
+        val suffix = sessionId
+            .replace(Regex("[^a-zA-Z0-9]"), "")
+            .takeLast(6)
+            .ifBlank { "000000" }
+        return "ClassRadar_${cleanTitle}_${suffix}.wav"
+    }
+
+    fun mergeSessions(
+        existing: List<ClassSession>,
+        incoming: List<ClassSession>
+    ): BackupMergeResult {
+        val byId = LinkedHashMap<String, ClassSession>()
+        existing.forEach { if (it.id.isNotBlank()) byId[it.id] = it }
+
+        var added = 0
+        var updated = 0
+        for (item in incoming) {
+            if (item.id.isBlank()) continue
+            val prev = byId[item.id]
+            if (prev == null) {
+                byId[item.id] = item
+                added++
+            } else if (item.updatedAt > prev.updatedAt ||
+                (item.updatedAt == prev.updatedAt && item.summary.length > prev.summary.length)
+            ) {
+                byId[item.id] = item
+                updated++
+            }
+        }
+        val merged = byId.values.sortedByDescending { it.updatedAt }
+        return BackupMergeResult(merged = merged, added = added, updated = updated)
     }
 
     fun parseKeywords(raw: String): List<String> {

@@ -680,6 +680,10 @@ class ListenForegroundService : Service() {
             if (cur.audioPath == audioFile.absolutePath && finalDur > 0) {
                 val saved = repo.upsertSession(cur.copy(audioDurationSec = finalDur))
                 LiveState.currentSession.value = saved
+                val exported = repo.exportAudioToPublicDownloads(audioFile, saved.courseTitle, saved.id)
+                exported.onSuccess { dest ->
+                    LiveState.statusText.value = "已停止收音 · 录音已留存 $dest"
+                }
             }
         }
     }
