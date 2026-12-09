@@ -54,7 +54,7 @@ class NoteFormatterAndChaptersTest {
     @Test
     fun parseLiveChapterAndBuildMindMapAndTopicsWork() {
         val raw = """
-            TITLE: Makefile 伪目标机制
+            TITLE: Makefile 规则
             - `.PHONY` 声明避免与同名文件冲突
             - `make clean` 强制执行清理命令
         """.trimIndent()
@@ -62,7 +62,7 @@ class NoteFormatterAndChaptersTest {
         val chapter = CoreLogic.parseLiveChapterResponse(raw, 120, 315, listOf("a1"), id = "ch-1")
         assertNotNull(chapter)
         assertEquals("02:00-05:15", chapter!!.timeRangeLabel)
-        assertEquals("Makefile 伪目标机制", chapter.title)
+        assertEquals("Makefile 规则", chapter.title)
         assertEquals(2, chapter.bullets.size)
         assertNull(CoreLogic.parseLiveChapterResponse("   ", 0, 10))
 
@@ -80,7 +80,7 @@ class NoteFormatterAndChaptersTest {
         assertEquals(2, tree.children[0].children.size)
 
         val topics = ClassroomTopics.forSession(session)
-        assertEquals("Makefile 伪目标机制", topics.first().title)
+        assertEquals("Makefile 规则", topics.first().title)
         assertTrue(topics.first().source.startsWith("即时小结"))
     }
 
