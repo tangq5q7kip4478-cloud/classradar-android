@@ -61,7 +61,7 @@ object BoardAnnotateDialog {
             )
         }
 
-        fun pillButton(label: String, background: Int, foreground: Int, onClick: () -> Unit): TextView =
+        fun pillButton(label: String, bgColor: Int, foreground: Int, onClick: () -> Unit): TextView =
             TextView(context).apply {
                 text = label
                 textSize = 13f
@@ -70,9 +70,9 @@ object BoardAnnotateDialog {
                 setTextColor(foreground)
                 background = roundedBox(
                     context,
-                    background,
+                    bgColor,
                     10f,
-                    if (background == primary) null else border,
+                    if (bgColor == primary) null else border,
                     1f
                 )
                 setPadding(dp(12), dp(7), dp(12), dp(7))

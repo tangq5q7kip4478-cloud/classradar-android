@@ -188,14 +188,14 @@ object DailyReviewDialog {
             isClickable = true
         }
 
-        fun ratingButton(label: String, background: Int, foreground: Int): TextView =
+        fun ratingButton(label: String, bgColor: Int, foreground: Int): TextView =
             TextView(context).apply {
                 text = label
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setTextColor(foreground)
-                background = roundedBox(context, background, 12f, null, 0f)
+                background = roundedBox(context, bgColor, 12f, null, 0f)
                 setPadding(dp(6), dp(10), dp(6), dp(10))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
