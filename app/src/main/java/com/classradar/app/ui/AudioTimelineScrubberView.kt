@@ -1,0 +1,233 @@
+package com.classradar.app.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import androidx.core.content.ContextCompat
+import com.classradar.app.R
+import kotlin.math.cos
+import kotlin.math.roundToInt
+
+/**
+ * 播放器用的声学时间轴：48 根对称能量柱 + 顶部彩色锚点轨道 + 跟手毫秒级拖拽游标。
+ * 兼容老课节（无 energyTimeline 时生成确定性柔和占位波形）。
+ */
+class AudioTimelineScrubberView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    data class MarkerPin(val timeSec: Int, val color: Int)
+
+    companion object {
+        private const val BAR_COUNT = 48
+    }
+
+    var onScrubbingChanged: ((positionMs: Int, isDragging: Boolean) -> Unit)? = null
+    var onSeekCommitted: ((positionMs: Int) -> Unit)? = null
+
+    private val density = resources.displayMetrics.density
+    private val playedColor = ContextCompat.getColor(context, R.color.home_primary)
+    private val idleBorderColor = ContextCompat.getColor(context, R.color.home_border)
+    private val idleMintColor = ContextCompat.getColor(context, R.color.home_mint)
+    private val surfaceColor = ContextCompat.getColor(context, R.color.surface)
+
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+
+    private val levels = FloatArray(BAR_COUNT)
+    private var pins: List<MarkerPin> = emptyList()
+    private var durationMs = 0
+    private var positionMs = 0
+    private var dragging = false
+
+    init {
+        isClickable = true
+        generatePlaceholder()
+    }
+
+    fun setTimelineData(durationMs: Int, energyTimeline: List<Int>, pins: List<MarkerPin>) {
+        this.durationMs = durationMs.coerceAtLeast(0)
+        this.pins = pins.sortedBy { it.timeSec }
+        resample(energyTimeline)
+        if (!dragging) {
+            positionMs = positionMs.coerceIn(0, this.durationMs)
+        }
+        invalidate()
+    }
+
+    fun setProgressMs(positionMs: Int) {
+        if (dragging) return
+        val clamped = positionMs.coerceIn(0, durationMs)
+        if (clamped != this.positionMs) {
+            this.positionMs = clamped
+            invalidate()
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = resolveSize(dp(260), widthMeasureSpec)
+        val height = resolveSize(dp(76), heightMeasureSpec)
+        setMeasuredDimension(width, height)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val padH = dpF(14f)
+        val trackY = dpF(14f)
+        val barsTop = dpF(26f)
+        val barsBottom = (h - dpF(10f)).coerceAtLeast(barsTop + dpF(4f))
+        val contentW = (w - padH * 2f).coerceAtLeast(1f)
+
+        trackPaint.color = idleBorderColor
+        trackPaint.strokeWidth = dpF(1f)
+        canvas.drawLine(padH, trackY, padH + contentW, trackY, trackPaint)
+
+        val durationSec = durationMs / 1000f
+        if (durationSec > 0f) {
+            for (pin in pins) {
+                val ratio = (pin.timeSec / durationSec).coerceIn(0f, 1f)
+                val x = padH + contentW * ratio
+                trackPaint.color = pin.color
+                trackPaint.strokeWidth = dpF(2f)
+                canvas.drawLine(x, trackY - dpF(4f), x, trackY + dpF(4f), trackPaint)
+                pinPaint.color = pin.color
+                canvas.drawCircle(x, trackY, dpF(3.2f), pinPaint)
+            }
+        }
+
+        val gap = dpF(2f)
+        val barWidth = ((contentW - gap * (BAR_COUNT - 1)) / BAR_COUNT).coerceAtLeast(1f)
+        val radius = barWidth / 2f
+        val centerY = (barsTop + barsBottom) / 2f
+        val maxHalfHeight = ((barsBottom - barsTop) / 2f).coerceAtLeast(dpF(2f))
+        val progressRatio = if (durationMs > 0) {
+            (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val playedRight = padH + contentW * progressRatio
+
+        for (i in 0 until BAR_COUNT) {
+            val level = levels[i].coerceIn(0.05f, 1f)
+            val halfHeight = (maxHalfHeight * level).coerceAtLeast(dpF(1.6f))
+            val left = padH + i * (barWidth + gap)
+            rect.set(left, centerY - halfHeight, left + barWidth, centerY + halfHeight)
+            val centerX = left + barWidth / 2f
+            barPaint.color = if (centerX <= playedRight) {
+                playedColor
+            } else {
+                if (i % 2 == 0) idleBorderColor else idleMintColor
+            }
+            canvas.drawRoundRect(rect, radius, radius, barPaint)
+        }
+
+        if (durationMs > 0) {
+            val cursorX = padH + contentW * progressRatio
+            cursorPaint.color = playedColor
+            cursorPaint.strokeWidth = dpF(2f)
+            canvas.drawLine(cursorX, trackY - dpF(2f), cursorX, barsBottom, cursorPaint)
+
+            dotPaint.color = playedColor
+            dotPaint.style = Paint.Style.FILL
+            canvas.drawCircle(cursorX, trackY, dpF(5f), dotPaint)
+            dotPaint.style = Paint.Style.STROKE
+            dotPaint.strokeWidth = dpF(1.5f)
+            dotPaint.color = surfaceColor
+            canvas.drawCircle(cursorX, trackY, dpF(5f), dotPaint)
+            dotPaint.style = Paint.Style.FILL
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (durationMs <= 0) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                dragging = true
+                updatePositionFromX(event.x)
+                onScrubbingChanged?.invoke(positionMs, true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) {
+                    updatePositionFromX(event.x)
+                    onScrubbingChanged?.invoke(positionMs, true)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                updatePositionFromX(event.x)
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                onScrubbingChanged?.invoke(positionMs, false)
+                onSeekCommitted?.invoke(positionMs)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                onScrubbingChanged?.invoke(positionMs, false)
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun updatePositionFromX(x: Float) {
+        val padH = dpF(14f)
+        val contentW = (width - padH * 2f).coerceAtLeast(1f)
+        val ratio = ((x - padH) / contentW).coerceIn(0f, 1f)
+        positionMs = (ratio * durationMs).roundToInt().coerceIn(0, durationMs)
+        invalidate()
+    }
+
+    private fun resample(data: List<Int>) {
+        if (data.isEmpty()) {
+            generatePlaceholder()
+            return
+        }
+        val size = data.size
+        for (i in 0 until BAR_COUNT) {
+            val start = (i * size) / BAR_COUNT
+            val end = (((i + 1) * size) / BAR_COUNT)
+                .coerceAtLeast(start + 1)
+                .coerceAtMost(size)
+            var sum = 0
+            for (j in start until end) {
+                sum += data[j].coerceIn(0, 100)
+            }
+            val average = sum.toFloat() / (end - start).coerceAtLeast(1)
+            levels[i] = (average / 100f).coerceIn(0.08f, 1f)
+        }
+    }
+
+    private fun generatePlaceholder() {
+        for (i in 0 until BAR_COUNT) {
+            val wave = 0.5f + 0.5f * cos(i * 0.42f)
+            levels[i] = 0.18f + 0.14f * wave
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * density).roundToInt()
+
+    private fun dpF(value: Float): Float = value * density
+}

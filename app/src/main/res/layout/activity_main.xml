@@ -333,6 +333,61 @@
                             app:iconTint="@color/surface" />
                     </LinearLayout>
 
+                    <LinearLayout
+                        android:id="@+id/liveRhythmStrip"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/liveDbPill"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_home_badge"
+                            android:fontFamily="monospace"
+                            android:gravity="center"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="4dp"
+                            android:text="0 dB · 待机"
+                            android:textColor="@color/home_primary"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/liveEmphasisPill"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_home_badge"
+                            android:gravity="center"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="4dp"
+                            android:text="⚡ 0 处强调"
+                            android:textColor="@color/home_primary"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/liveSensorPill"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_home_badge"
+                            android:gravity="center"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="4dp"
+                            android:text="📳 摇一摇盲标"
+                            android:textColor="@color/home_primary"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
                     <com.classradar.app.ui.LiveWaveformView
                         android:id="@+id/micLevelBar"
                         android:layout_width="match_parent"
@@ -353,12 +408,10 @@
                     android:paddingVertical="10dp"
                     android:visibility="gone">
 
-                    <SeekBar
-                        android:id="@+id/audioSeekBar"
+                    <com.classradar.app.ui.AudioTimelineScrubberView
+                        android:id="@+id/audioScrubber"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:progressTint="@color/home_primary"
-                        android:thumbTint="@color/home_primary" />
+                        android:layout_height="76dp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -1271,6 +1324,81 @@
                             </LinearLayout>
 
                             <LinearLayout
+                                android:id="@+id/flashcardSm2Row"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/fcRateAgainBtn"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:lineSpacingMultiplier="1.1"
+                                    android:paddingVertical="6dp"
+                                    android:text="忘了\n明天"
+                                    android:textColor="@color/red"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/fcRateHardBtn"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:lineSpacingMultiplier="1.1"
+                                    android:paddingVertical="6dp"
+                                    android:text="模糊\n4天后"
+                                    android:textColor="@color/amber"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/fcRateGoodBtn"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:lineSpacingMultiplier="1.1"
+                                    android:paddingVertical="6dp"
+                                    android:text="记得\n6天后"
+                                    android:textColor="@color/home_primary"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/fcRateEasyBtn"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_home_badge"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:lineSpacingMultiplier="1.1"
+                                    android:paddingVertical="6dp"
+                                    android:text="秒懂\n8天后"
+                                    android:textColor="@color/green"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="8dp"
@@ -1468,59 +1596,211 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
-            android:padding="12dp"
             android:visibility="gone">
-
-            <LinearLayout
-                android:id="@+id/archiveDashboardCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                android:background="@drawable/bg_home_card"
-                android:orientation="vertical"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="10dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="📊 学习仪表盘"
-                    android:textColor="@color/home_ink"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/archiveDashboardStats"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:lineSpacingMultiplier="1.3"
-                    android:text="累计 0 节课 · 总录音 0 分钟 · 已掌握闪卡 0 张"
-                    android:textColor="@color/home_muted"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-
-            <EditText
-                android:id="@+id/archiveSearchInput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_card"
-                android:hint="🔍 跨全部课程搜索（如：期末、作业、傅里叶）"
-                android:inputType="text"
-                android:padding="12dp"
-                android:textSize="14sp" />
 
             <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_marginTop="10dp"
-                android:layout_weight="1">
+                android:layout_height="match_parent"
+                android:fillViewport="true">
 
                 <LinearLayout
-                    android:id="@+id/archiveListLayout"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical" />
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:id="@+id/archiveDashboardCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_home_card"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="10dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="📊 学习仪表盘"
+                            android:textColor="@color/home_ink"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/archiveDashboardStats"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:lineSpacingMultiplier="1.3"
+                            android:text="累计 0 节课 · 总录音 0 分钟 · 已掌握闪卡 0 张"
+                            android:textColor="@color/home_muted"
+                            android:textSize="11.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_input"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:paddingVertical="9dp">
+
+                                <TextView
+                                    android:id="@+id/dashStreakValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="0 天"
+                                    android:textColor="@color/home_primary"
+                                    android:textSize="17sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="连续学习"
+                                    android:textColor="@color/home_muted"
+                                    android:textSize="10.5sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="7dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_input"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:paddingVertical="9dp">
+
+                                <TextView
+                                    android:id="@+id/dashDueValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="0 张"
+                                    android:textColor="@color/amber"
+                                    android:textSize="17sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="今日待复习"
+                                    android:textColor="@color/home_muted"
+                                    android:textSize="10.5sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="7dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_input"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:paddingVertical="9dp">
+
+                                <TextView
+                                    android:id="@+id/dashWeekMinValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="0 分"
+                                    android:textColor="@color/green"
+                                    android:textSize="17sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="本周听课"
+                                    android:textColor="@color/home_muted"
+                                    android:textSize="10.5sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/startDailyReviewBtn"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="🧠 开始今日到期复习"
+                            android:textColor="@color/surface"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/home_primary"
+                            app:cornerRadius="14dp" />
+
+                        <com.classradar.app.ui.StudyHeatmapView
+                            android:id="@+id/studyHeatmapView"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp" />
+
+                        <TextView
+                            android:id="@+id/heatmapDetailText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="点按热力图格子查看当天明细"
+                            android:textColor="@color/home_muted"
+                            android:textSize="11.5sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/courseMasteryCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_home_card"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="10dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="📈 课程掌握度对比表"
+                            android:textColor="@color/home_ink"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/courseMasteryRowsLayout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="vertical" />
+                    </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/archiveSearchInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_card"
+                        android:hint="🔍 跨全部课程搜索（如：期末、作业、傅里叶）"
+                        android:inputType="text"
+                        android:padding="12dp"
+                        android:textSize="14sp" />
+
+                    <LinearLayout
+                        android:id="@+id/archiveListLayout"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
             </ScrollView>
         </LinearLayout>
 
@@ -1922,6 +2202,24 @@
                         android:layout_marginTop="6dp"
                         android:checked="true"
                         android:text="听课中自动生成即时分段小结（约每 3 分钟）"
+                        android:textSize="13.5sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/cfgShakeMarkSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="true"
+                        android:text="听课时摇一摇手机盲标「不懂」并震动确认"
+                        android:textSize="13.5sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/cfgDeskGuardSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="true"
+                        android:text="手机倒扣桌面自动开启沉浸收音护盾"
                         android:textSize="13.5sp" />
 
                     <LinearLayout

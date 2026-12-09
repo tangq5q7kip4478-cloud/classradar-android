@@ -33,6 +33,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.classradar.app.MainActivity
 import com.classradar.app.R
+import com.classradar.app.core.AudioRhythmEngine
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.TranscriptSegment
@@ -82,6 +83,10 @@ class ListenForegroundService : Service() {
     private var chapterExecutor: ExecutorService? = null
 
     private var overlayController: FloatingOverlayController? = null
+    private var rhythmEngine: AudioRhythmEngine? = null
+    private var sensorController: ClassroomSensorController? = null
+    private var lastRhythmUiMs = 0L
+    private var lastRhythmPersistMs = 0L
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -109,7 +114,10 @@ class ListenForegroundService : Service() {
                 elapsedSec = LiveState.elapsedSec.value,
                 screenLinked = mediaProjection != null,
                 caption = LiveState.latestCaption.value,
-                liveChapter = LiveState.latestLiveChapter.value
+                liveChapter = LiveState.latestLiveChapter.value,
+                liveDb = LiveState.liveDb.value,
+                rhythmLabel = LiveState.liveRhythmLabel.value,
+                deskGuard = LiveState.liveDeskGuardActive.value
             )
             if (running || overlayController?.isShowing == true || mediaProjection != null) {
                 mainHandler.postDelayed(this, 1000L)
@@ -264,6 +272,36 @@ class ListenForegroundService : Service() {
         }
         LiveState.currentSession.value = updatedCur
 
+        val cfg = repo.loadConfig()
+        val engine = rhythmEngine ?: AudioRhythmEngine(bucketSeconds = 5).also { rhythmEngine = it }
+        engine.reset(
+            initialTimeline = updatedCur.energyTimeline,
+            initialEmphasis = updatedCur.emphasisMarksSec
+        )
+        LiveState.liveDb.value = 0
+        LiveState.liveRhythmLabel.value = "平稳讲解"
+        LiveState.liveEmphasisCount.value = updatedCur.emphasisMarksSec.size
+        lastRhythmUiMs = 0L
+        lastRhythmPersistMs = System.currentTimeMillis()
+
+        sensorController?.stop()
+        sensorController = ClassroomSensorController(
+            context = this,
+            onShakeBlindMark = {
+                mainHandler.post {
+                    markConfusedMomentAnchor()
+                    triggerShakeVibrate()
+                    LiveState.toastMessage.value =
+                        "📳 摇一摇已盲标不懂（${CoreLogic.formatClock(currentElapsedSec())}）"
+                }
+            },
+            onDeskGuardChanged = { active ->
+                mainHandler.post { LiveState.liveDeskGuardActive.value = active }
+            }
+        ).also {
+            it.start(cfg.shakeToMarkEnabled, cfg.deskGuardEnabled)
+        }
+
         running = true
         sessionStartMs = System.currentTimeMillis()
         LiveState.elapsedSec.value = baseElapsedSec
@@ -286,7 +324,10 @@ class ListenForegroundService : Service() {
                 elapsedSec = LiveState.elapsedSec.value,
                 screenLinked = mediaProjection != null,
                 caption = LiveState.latestCaption.value,
-                liveChapter = LiveState.latestLiveChapter.value
+                liveChapter = LiveState.latestLiveChapter.value,
+                liveDb = LiveState.liveDb.value,
+                rhythmLabel = LiveState.liveRhythmLabel.value,
+                deskGuard = LiveState.liveDeskGuardActive.value
             )
         } else {
             LiveState.toastMessage.value = "请先授予「显示在其他应用上层」悬浮窗权限"
@@ -622,6 +663,7 @@ class ListenForegroundService : Service() {
         }
 
         audioRecord = recorder
+        val sessionId = LiveState.currentSession.value.id
         val wavWriter = WavStreamWriter(audioFile, SAMPLE_RATE)
         val readBuf = ShortArray(1600)
         val cfgInitial = repo.loadConfig()
@@ -641,6 +683,19 @@ class ListenForegroundService : Service() {
                 val rms = CoreLogic.computePcm16Rms(readBuf, n)
                 if (rms > peakRms) peakRms = rms
                 LiveState.micLevel.value = (rms * 420.0).roundToInt().coerceIn(0, 100)
+
+                val rhythm = rhythmEngine
+                if (rhythm != null) {
+                    val frame = rhythm.analyzePcm16(readBuf, n, currentElapsedSec())
+                    val now = System.currentTimeMillis()
+                    if (frame.isEmphasisSpike || now - lastRhythmUiMs >= 180L) {
+                        lastRhythmUiMs = now
+                        LiveState.liveDb.value = frame.db.roundToInt()
+                        LiveState.liveRhythmLabel.value = frame.stateLabel
+                        LiveState.liveEmphasisCount.value = rhythm.snapshotEmphasisMarks().size
+                    }
+                    persistRhythmSnapshot(sessionId)
+                }
 
                 val cfg = repo.loadConfig()
                 val desiredCapacity = cfg.chunkSec * SAMPLE_RATE
@@ -674,6 +729,10 @@ class ListenForegroundService : Service() {
             }
             recorder.release()
             audioRecord = null
+            try {
+                persistRhythmSnapshot(sessionId, force = true)
+            } catch (_: Throwable) {
+            }
             wavWriter.close()
             val finalDur = wavWriter.durationSec()
             val cur = LiveState.currentSession.value
@@ -861,6 +920,39 @@ class ListenForegroundService : Service() {
         }
     }
 
+    private fun persistRhythmSnapshot(sessionId: String, force: Boolean = false) {
+        val engine = rhythmEngine ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastRhythmPersistMs < 15000L) return
+        lastRhythmPersistMs = now
+
+        val energy = engine.snapshotEnergyTimeline()
+        val emphasis = engine.snapshotEmphasisMarks()
+        val latest = repo.listSessions().firstOrNull { it.id == sessionId }
+            ?: LiveState.currentSession.value.takeIf { it.id == sessionId }
+            ?: return
+        if (latest.energyTimeline == energy && latest.emphasisMarksSec == emphasis) return
+
+        val saved = repo.upsertSession(
+            latest.copy(energyTimeline = energy, emphasisMarksSec = emphasis)
+        )
+        if (LiveState.currentSession.value.id == sessionId) {
+            LiveState.currentSession.value = saved
+        }
+    }
+
+    private fun triggerShakeVibrate() {
+        val pattern = longArrayOf(0, 45, 70, 65)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+            vm.defaultVibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        } else {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            v.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        }
+    }
+
     private fun triggerShortVibrate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
@@ -965,6 +1057,11 @@ class ListenForegroundService : Service() {
 
     private fun stopListening() {
         running = false
+        sensorController?.stop()
+        sensorController = null
+        LiveState.liveDeskGuardActive.value = false
+        LiveState.liveDb.value = 0
+        LiveState.liveRhythmLabel.value = "待机"
         LiveState.isListening.value = false
         LiveState.micLevel.value = 0
         LiveState.statusText.value = "已停止收音"
@@ -988,6 +1085,11 @@ class ListenForegroundService : Service() {
         mainHandler.removeCallbacks(tickerRunnable)
         overlayController?.hide()
         LiveState.isOverlayActive.value = false
+        sensorController?.stop()
+        sensorController = null
+        LiveState.liveDeskGuardActive.value = false
+        LiveState.liveDb.value = 0
+        LiveState.liveRhythmLabel.value = "待机"
         stopScreenCapture()
         stopListening()
         screenThread?.quitSafely()

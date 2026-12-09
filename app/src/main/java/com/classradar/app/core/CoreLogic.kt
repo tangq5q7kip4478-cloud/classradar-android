@@ -87,7 +87,12 @@ object CoreLogic {
         val front: String,
         val back: String,
         val sourceHint: String = "",
-        val mastered: Boolean = false
+        val mastered: Boolean = false,
+        val easeFactor: Double = 2.5,
+        val intervalDays: Int = 0,
+        val repetitions: Int = 0,
+        val nextReviewEpochDay: Long = 0L,
+        val lastReviewedEpochDay: Long = 0L
     )
 
     data class QuizQuestion(
@@ -126,7 +131,9 @@ object CoreLogic {
         val summaryTemplate: String = TEMPLATE_EXAM,
         val qaHistory: List<QaMessage> = emptyList(),
         val flashcards: List<Flashcard> = emptyList(),
-        val quizQuestions: List<QuizQuestion> = emptyList()
+        val quizQuestions: List<QuizQuestion> = emptyList(),
+        val energyTimeline: List<Int> = emptyList(),
+        val emphasisMarksSec: List<Int> = emptyList()
     )
 
     data class AppConfig(
@@ -142,7 +149,9 @@ object CoreLogic {
         val autoCapturePpt: Boolean = false,
         val liveSummaryEnabled: Boolean = true,
         val liveSummaryIntervalMin: Int = 3,
-        val themeMode: String = THEME_SYSTEM
+        val themeMode: String = THEME_SYSTEM,
+        val shakeToMarkEnabled: Boolean = true,
+        val deskGuardEnabled: Boolean = true
     )
 
     fun formatClock(seconds: Int): String {

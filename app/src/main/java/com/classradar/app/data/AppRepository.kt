@@ -41,6 +41,10 @@ object LiveState {
     val isGeneratingLiveChapter = MutableStateFlow(false)
     val activeBannerAlert = MutableStateFlow<AlertHit?>(null)
     val toastMessage = MutableStateFlow<String?>(null)
+    val liveDb = MutableStateFlow(0)
+    val liveRhythmLabel = MutableStateFlow("待机")
+    val liveDeskGuardActive = MutableStateFlow(false)
+    val liveEmphasisCount = MutableStateFlow(0)
 
     fun createBlankSession(): ClassSession {
         val now = Date()
@@ -248,7 +252,9 @@ class AppRepository(context: Context) {
             autoCapturePpt = prefs.getBoolean("autoCapturePpt", false),
             liveSummaryEnabled = prefs.getBoolean("liveSummaryEnabled", true),
             liveSummaryIntervalMin = prefs.getInt("liveSummaryIntervalMin", 3).coerceIn(1, 15),
-            themeMode = prefs.getString("themeMode", CoreLogic.THEME_SYSTEM) ?: CoreLogic.THEME_SYSTEM
+            themeMode = prefs.getString("themeMode", CoreLogic.THEME_SYSTEM) ?: CoreLogic.THEME_SYSTEM,
+            shakeToMarkEnabled = prefs.getBoolean("shakeToMarkEnabled", true),
+            deskGuardEnabled = prefs.getBoolean("deskGuardEnabled", true)
         )
     }
 
@@ -267,6 +273,8 @@ class AppRepository(context: Context) {
             .putBoolean("liveSummaryEnabled", cfg.liveSummaryEnabled)
             .putInt("liveSummaryIntervalMin", cfg.liveSummaryIntervalMin.coerceIn(1, 15))
             .putString("themeMode", cfg.themeMode.ifBlank { CoreLogic.THEME_SYSTEM })
+            .putBoolean("shakeToMarkEnabled", cfg.shakeToMarkEnabled)
+            .putBoolean("deskGuardEnabled", cfg.deskGuardEnabled)
             .apply()
     }
 
@@ -395,8 +403,19 @@ class AppRepository(context: Context) {
                     .put("back", fc.back)
                     .put("sourceHint", fc.sourceHint)
                     .put("mastered", fc.mastered)
+                    .put("easeFactor", fc.easeFactor)
+                    .put("intervalDays", fc.intervalDays)
+                    .put("repetitions", fc.repetitions)
+                    .put("nextReviewEpochDay", fc.nextReviewEpochDay)
+                    .put("lastReviewedEpochDay", fc.lastReviewedEpochDay)
             )
         }
+
+        val energyArr = JSONArray()
+        s.energyTimeline.forEach { energyArr.put(it) }
+
+        val emphasisArr = JSONArray()
+        s.emphasisMarksSec.forEach { emphasisArr.put(it) }
 
         val quizArr = JSONArray()
         s.quizQuestions.forEach { q ->
@@ -430,6 +449,8 @@ class AppRepository(context: Context) {
             .put("qaHistory", qaArr)
             .put("flashcards", fcArr)
             .put("quizQuestions", quizArr)
+            .put("energyTimeline", energyArr)
+            .put("emphasisMarksSec", emphasisArr)
     }
 
     private fun sessionFromJson(obj: JSONObject): ClassSession {
@@ -529,7 +550,12 @@ class AppRepository(context: Context) {
                     front = o.optString("front"),
                     back = o.optString("back"),
                     sourceHint = o.optString("sourceHint"),
-                    mastered = o.optBoolean("mastered", false)
+                    mastered = o.optBoolean("mastered", false),
+                    easeFactor = o.optDouble("easeFactor", 2.5),
+                    intervalDays = o.optInt("intervalDays", 0),
+                    repetitions = o.optInt("repetitions", 0),
+                    nextReviewEpochDay = o.optLong("nextReviewEpochDay", 0L),
+                    lastReviewedEpochDay = o.optLong("lastReviewedEpochDay", 0L)
                 )
             )
         }
@@ -552,6 +578,12 @@ class AppRepository(context: Context) {
             )
         }
 
+        val energyArr = obj.optJSONArray("energyTimeline") ?: JSONArray()
+        val energyTimeline = (0 until energyArr.length()).map { energyArr.optInt(it, 0) }
+
+        val emphasisArr = obj.optJSONArray("emphasisMarksSec") ?: JSONArray()
+        val emphasisMarksSec = (0 until emphasisArr.length()).map { emphasisArr.optInt(it, 0) }
+
         return ClassSession(
             id = obj.optString("id"),
             courseTitle = obj.optString("courseTitle", "未命名课堂"),
@@ -568,7 +600,60 @@ class AppRepository(context: Context) {
             summaryTemplate = obj.optString("summaryTemplate", CoreLogic.TEMPLATE_EXAM),
             qaHistory = qaHistory,
             flashcards = flashcards,
-            quizQuestions = quizQuestions
+            quizQuestions = quizQuestions,
+            energyTimeline = energyTimeline,
+            emphasisMarksSec = emphasisMarksSec
         )
+    }
+
+    @Synchronized
+    fun loadDailyReviewCounts(): Map<Long, Int> {
+        val raw = prefs.getString("daily_review_counts_json", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<Long, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val epochDay = key.toLongOrNull() ?: continue
+                val value = obj.optInt(key, 0)
+                if (value > 0) out[epochDay] = value
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    @Synchronized
+    fun recordReviewEvent(epochDay: Long, delta: Int = 1): Map<Long, Int> {
+        val counts = LinkedHashMap(loadDailyReviewCounts())
+        val next = ((counts[epochDay] ?: 0) + delta).coerceAtLeast(0)
+        if (next > 0) {
+            counts[epochDay] = next
+        } else {
+            counts.remove(epochDay)
+        }
+        val obj = JSONObject()
+        counts.forEach { (day, value) -> obj.put(day.toString(), value) }
+        prefs.edit().putString("daily_review_counts_json", obj.toString()).apply()
+        return counts
+    }
+
+    @Synchronized
+    fun updateFlashcardInSession(sessionId: String, updatedCard: Flashcard): ClassSession? {
+        val all = listSessions()
+        val index = all.indexOfFirst { it.id == sessionId }
+        if (index < 0) return null
+        val session = all[index]
+        val cardIndex = session.flashcards.indexOfFirst { it.id == updatedCard.id }
+        if (cardIndex < 0) return null
+        val newCards = session.flashcards.toMutableList()
+        newCards[cardIndex] = updatedCard
+        val updated = session.copy(flashcards = newCards)
+        val next = all.toMutableList()
+        next[index] = updated
+        writeSessions(next)
+        return updated
     }
 }
