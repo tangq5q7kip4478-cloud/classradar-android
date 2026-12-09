@@ -41,6 +41,7 @@ import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.net.DashScopeClient
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -56,6 +57,7 @@ class ListenForegroundService : Service() {
         const val ACTION_MARK_KEY_MOMENT = "com.classradar.app.MARK_KEY_MOMENT"
         const val ACTION_TOGGLE_OVERLAY = "com.classradar.app.TOGGLE_OVERLAY"
         const val ACTION_SHOW_OVERLAY = "com.classradar.app.SHOW_OVERLAY"
+        const val ACTION_TRIGGER_LIVE_CHAPTER = "com.classradar.app.TRIGGER_LIVE_CHAPTER"
 
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
@@ -76,6 +78,7 @@ class ListenForegroundService : Service() {
     private var recordThread: Thread? = null
     private var asrExecutor: ExecutorService? = null
     private var visionExecutor: ExecutorService? = null
+    private var chapterExecutor: ExecutorService? = null
 
     private var overlayController: FloatingOverlayController? = null
     private var mediaProjection: MediaProjection? = null
@@ -92,17 +95,20 @@ class ListenForegroundService : Service() {
     @Volatile
     private var running = false
     private var sessionStartMs = 0L
+    private var baseElapsedSec = 0
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
             if (running && sessionStartMs > 0L) {
-                LiveState.elapsedSec.value = ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
+                LiveState.elapsedSec.value =
+                    baseElapsedSec + ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
             }
             overlayController?.updateStatus(
                 isListening = running,
                 elapsedSec = LiveState.elapsedSec.value,
                 screenLinked = mediaProjection != null,
-                caption = LiveState.latestCaption.value
+                caption = LiveState.latestCaption.value,
+                liveChapter = LiveState.latestLiveChapter.value
             )
             if (running || overlayController?.isShowing == true || mediaProjection != null) {
                 mainHandler.postDelayed(this, 1000L)
@@ -115,6 +121,7 @@ class ListenForegroundService : Service() {
         repo = AppRepository(this)
         ensureChannels()
         visionExecutor = Executors.newSingleThreadExecutor()
+        chapterExecutor = Executors.newSingleThreadExecutor()
         screenThread = HandlerThread("ClassRadar-ScreenReader").apply { start() }
         screenHandler = Handler(screenThread!!.looper)
         overlayController = FloatingOverlayController(
@@ -163,6 +170,7 @@ class ListenForegroundService : Service() {
                 }
             }
             ACTION_SHOW_OVERLAY -> showOverlayInternal()
+            ACTION_TRIGGER_LIVE_CHAPTER -> maybeTriggerLiveChapter(force = true)
             ACTION_START -> {
                 if (!running) {
                     startListening()
@@ -238,15 +246,30 @@ class ListenForegroundService : Service() {
         }
 
         asrExecutor = Executors.newSingleThreadExecutor()
+        val cur = LiveState.currentSession.value
+        val audioFile = repo.audioFileForSession(cur.id)
+        val existingSec = if (audioFile.exists() && audioFile.length() > 44L) {
+            ((audioFile.length() - 44L) / (SAMPLE_RATE * 2L)).toInt()
+        } else {
+            0
+        }
+        baseElapsedSec = existingSec
+        val updatedCur = if (cur.audioPath != audioFile.absolutePath || cur.audioDurationSec != existingSec) {
+            repo.upsertSession(cur.copy(audioPath = audioFile.absolutePath, audioDurationSec = existingSec))
+        } else {
+            cur
+        }
+        LiveState.currentSession.value = updatedCur
+
         running = true
         sessionStartMs = System.currentTimeMillis()
-        LiveState.elapsedSec.value = 0
+        LiveState.elapsedSec.value = baseElapsedSec
         LiveState.isListening.value = true
         LiveState.statusText.value = "锁屏监听中 · 静音段自动跳过"
 
         mainHandler.removeCallbacks(tickerRunnable)
         mainHandler.post(tickerRunnable)
-        recordThread = Thread({ captureLoop() }, "ClassRadar-AudioCapture").apply { start() }
+        recordThread = Thread({ captureLoop(audioFile) }, "ClassRadar-AudioCapture").apply { start() }
     }
 
     private fun showOverlayInternal() {
@@ -259,7 +282,8 @@ class ListenForegroundService : Service() {
                 isListening = running,
                 elapsedSec = LiveState.elapsedSec.value,
                 screenLinked = mediaProjection != null,
-                caption = LiveState.latestCaption.value
+                caption = LiveState.latestCaption.value,
+                liveChapter = LiveState.latestLiveChapter.value
             )
         } else {
             LiveState.toastMessage.value = "请先授予「显示在其他应用上层」悬浮窗权限"
@@ -496,6 +520,7 @@ class ListenForegroundService : Service() {
                     val saved = repo.upsertSession(cur.copy(anchors = updatedAnchors))
                     LiveState.currentSession.value = saved
                     LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label：${caption.take(40)}"
+                    maybeTriggerLiveChapter(force = false)
                 }
             }
         }
@@ -518,13 +543,13 @@ class ListenForegroundService : Service() {
 
     private fun currentElapsedSec(): Int {
         if (running && sessionStartMs > 0L) {
-            return ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
+            return baseElapsedSec + ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
         }
-        val segs = LiveState.currentSession.value.segments
-        return segs.lastOrNull()?.timeSec ?: 0
+        val cur = LiveState.currentSession.value
+        return maxOf(cur.audioDurationSec, cur.segments.lastOrNull()?.timeSec ?: 0)
     }
 
-    private fun captureLoop() {
+    private fun captureLoop(audioFile: File) {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -553,13 +578,14 @@ class ListenForegroundService : Service() {
         }
 
         audioRecord = recorder
+        val wavWriter = WavStreamWriter(audioFile, SAMPLE_RATE)
         val readBuf = ShortArray(1600)
         val cfgInitial = repo.loadConfig()
         var chunkCapacity = cfgInitial.chunkSec * SAMPLE_RATE
         var chunkPcm = ShortArray(chunkCapacity)
         var chunkLen = 0
         var peakRms = 0.0
-        var chunkStartSec = 0
+        var chunkStartSec = baseElapsedSec
 
         try {
             recorder.startRecording()
@@ -567,6 +593,7 @@ class ListenForegroundService : Service() {
                 val n = recorder.read(readBuf, 0, readBuf.size)
                 if (n <= 0) continue
 
+                wavWriter.writeSamples(readBuf, n)
                 val rms = CoreLogic.computePcm16Rms(readBuf, n)
                 if (rms > peakRms) peakRms = rms
                 LiveState.micLevel.value = (rms * 420.0).roundToInt().coerceIn(0, 100)
@@ -588,7 +615,7 @@ class ListenForegroundService : Service() {
                     flushChunk(chunkPcm, chunkLen, peakRms, chunkStartSec, cfg.vadThreshold)
                     chunkLen = 0
                     peakRms = 0.0
-                    chunkStartSec = ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
+                    chunkStartSec = baseElapsedSec + ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
                 }
             }
 
@@ -603,6 +630,13 @@ class ListenForegroundService : Service() {
             }
             recorder.release()
             audioRecord = null
+            wavWriter.close()
+            val finalDur = wavWriter.durationSec()
+            val cur = LiveState.currentSession.value
+            if (cur.audioPath == audioFile.absolutePath && finalDur > 0) {
+                val saved = repo.upsertSession(cur.copy(audioDurationSec = finalDur))
+                LiveState.currentSession.value = saved
+            }
         }
     }
 
@@ -687,6 +721,96 @@ class ListenForegroundService : Service() {
 
         val saved = repo.upsertSession(cur.copy(segments = nextSegs, alerts = nextAlerts, anchors = nextAnchors))
         LiveState.currentSession.value = saved
+        maybeTriggerLiveChapter(force = false)
+    }
+
+    private fun maybeTriggerLiveChapter(force: Boolean, minTailChars: Int = 0) {
+        val cfg = repo.loadConfig()
+        if (!force && !cfg.liveSummaryEnabled) return
+        if (cfg.apiKey.isBlank()) {
+            if (force) LiveState.toastMessage.value = "请先在「设置」页配置阿里云 API Key"
+            return
+        }
+
+        val cur = LiveState.currentSession.value
+        val lastEndSec = cur.chapters.lastOrNull()?.endSec ?: -1
+        val pendingSegs = if (lastEndSec < 0) cur.segments else cur.segments.filter { it.timeSec > lastEndSec }
+        val pendingAnchors = if (lastEndSec < 0) cur.anchors else cur.anchors.filter { it.timeSec > lastEndSec }
+
+        val newChars = pendingSegs.sumOf { it.text.length }
+        val captionedAnchors = pendingAnchors.count { it.caption.isNotBlank() }
+        val startSec = pendingSegs.firstOrNull()?.timeSec
+            ?: pendingAnchors.minOfOrNull { it.timeSec }
+            ?: lastEndSec.coerceAtLeast(0)
+        val endSec = maxOf(
+            pendingSegs.lastOrNull()?.timeSec ?: startSec,
+            pendingAnchors.maxOfOrNull { it.timeSec } ?: startSec,
+            currentElapsedSec()
+        )
+        val spanSec = (endSec - startSec).coerceAtLeast(0)
+        val intervalSec = cfg.liveSummaryIntervalMin.coerceIn(1, 15) * 60
+
+        val ready = if (force) {
+            if (minTailChars > 0) newChars >= minTailChars
+            else newChars >= 16 || pendingAnchors.isNotEmpty()
+        } else {
+            (newChars >= 220 && spanSec >= intervalSec) ||
+                newChars >= 550 ||
+                (captionedAnchors >= 2 && newChars >= 80)
+        }
+        if (!ready) {
+            if (force && minTailChars == 0) {
+                LiveState.toastMessage.value = "当前暂无足够新增字幕或画面可生成小结"
+            }
+            return
+        }
+
+        if (!LiveState.isGeneratingLiveChapter.compareAndSet(false, true)) return
+        val exec = chapterExecutor ?: run {
+            LiveState.isGeneratingLiveChapter.value = false
+            return
+        }
+
+        val sessionId = cur.id
+        val courseTitle = cur.courseTitle
+        val prevTitles = cur.chapters.map { it.title }
+        val anchorIds = pendingAnchors.map { it.id }
+
+        exec.execute {
+            try {
+                val res = DashScopeClient.summarizeLiveChapter(
+                    config = cfg,
+                    courseTitle = courseTitle,
+                    startSec = startSec,
+                    endSec = endSec,
+                    segments = pendingSegs,
+                    anchors = pendingAnchors,
+                    previousTitles = prevTitles
+                )
+                res.onSuccess { raw ->
+                    val chapter = CoreLogic.parseLiveChapterResponse(raw, startSec, endSec, anchorIds)
+                    if (chapter != null) {
+                        val latest = LiveState.currentSession.value
+                        if (latest.id == sessionId) {
+                            val saved = repo.upsertSession(latest.copy(chapters = latest.chapters + chapter))
+                            LiveState.currentSession.value = saved
+                            val summaryLine = "✨ [${chapter.timeRangeLabel}] ${chapter.title}" +
+                                (chapter.bullets.firstOrNull()?.let { " · $it" } ?: "")
+                            LiveState.latestLiveChapter.value = summaryLine
+                            if (force && minTailChars == 0) {
+                                LiveState.toastMessage.value = "已生成即时小结：${chapter.title}"
+                            }
+                        }
+                    }
+                }.onFailure { err ->
+                    if (force && minTailChars == 0) {
+                        LiveState.toastMessage.value = "即时小结失败：${err.message}"
+                    }
+                }
+            } finally {
+                LiveState.isGeneratingLiveChapter.value = false
+            }
+        }
     }
 
     private fun triggerShortVibrate() {
@@ -807,6 +931,9 @@ class ListenForegroundService : Service() {
             if (it.isHeld) it.release()
         }
         wakeLock = null
+        if (repo.loadConfig().liveSummaryEnabled) {
+            maybeTriggerLiveChapter(force = true, minTailChars = 120)
+        }
     }
 
     override fun onDestroy() {
@@ -820,8 +947,82 @@ class ListenForegroundService : Service() {
         screenHandler = null
         visionExecutor?.shutdown()
         visionExecutor = null
+        chapterExecutor?.shutdown()
+        chapterExecutor = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private class WavStreamWriter(private val file: File, private val sampleRate: Int) {
+        private var raf: RandomAccessFile? = null
+        private var dataBytes: Long = 0L
+        private var byteBuf = ByteArray(4096)
+        private var lastPatchMs = 0L
+
+        init {
+            try {
+                file.parentFile?.mkdirs()
+                val r = RandomAccessFile(file, "rw")
+                if (r.length() > 44L) {
+                    dataBytes = r.length() - 44L
+                    r.seek(r.length())
+                } else {
+                    r.setLength(0L)
+                    r.write(CoreLogic.buildWavHeader(0, sampleRate))
+                    dataBytes = 0L
+                }
+                raf = r
+                lastPatchMs = System.currentTimeMillis()
+            } catch (_: Throwable) {
+                close()
+            }
+        }
+
+        fun writeSamples(pcm: ShortArray, count: Int) {
+            val r = raf ?: return
+            if (count <= 0) return
+            val needed = count * 2
+            if (byteBuf.size < needed) byteBuf = ByteArray(needed)
+            var bi = 0
+            for (i in 0 until count) {
+                val s = pcm[i].toInt()
+                byteBuf[bi++] = (s and 0xFF).toByte()
+                byteBuf[bi++] = ((s ushr 8) and 0xFF).toByte()
+            }
+            try {
+                r.write(byteBuf, 0, needed)
+                dataBytes += needed
+                val now = System.currentTimeMillis()
+                if (now - lastPatchMs >= 5000L) {
+                    patchHeader(r)
+                    lastPatchMs = now
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun durationSec(): Int = (dataBytes / (sampleRate.toLong() * 2L)).toInt()
+
+        private fun patchHeader(r: RandomAccessFile) {
+            val pos = r.filePointer
+            val clamped = dataBytes.coerceAtMost(Int.MAX_VALUE.toLong() - 36L).toInt()
+            r.seek(0L)
+            r.write(CoreLogic.buildWavHeader(clamped, sampleRate))
+            r.seek(pos)
+        }
+
+        fun close() {
+            val r = raf ?: return
+            raf = null
+            try {
+                patchHeader(r)
+            } catch (_: Throwable) {
+            }
+            try {
+                r.close()
+            } catch (_: Throwable) {
+            }
+        }
+    }
 }

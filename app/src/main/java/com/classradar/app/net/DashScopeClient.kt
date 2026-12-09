@@ -3,6 +3,9 @@ package com.classradar.app.net
 import android.util.Base64
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AppConfig
+import com.classradar.app.core.CoreLogic.ClassSession
+import com.classradar.app.core.CoreLogic.LiveChapter
+import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -124,12 +127,14 @@ object DashScopeClient {
         courseTitle: String,
         transcript: String,
         extraNotes: String,
-        anchors: List<VisualAnchor> = emptyList()
+        anchors: List<VisualAnchor> = emptyList(),
+        template: String = CoreLogic.TEMPLATE_EXAM,
+        chapters: List<LiveChapter> = emptyList()
     ): Result<String> {
         if (config.apiKey.isBlank()) {
             return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
         }
-        val (sys, usr) = CoreLogic.buildSummaryPrompt(courseTitle, transcript, extraNotes, anchors)
+        val (sys, usr) = CoreLogic.buildSummaryPrompt(courseTitle, transcript, extraNotes, anchors, template, chapters)
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", sys))
             .put(JSONObject().put("role", "user").put("content", usr))
@@ -137,6 +142,63 @@ object DashScopeClient {
         val payload = JSONObject()
             .put("model", config.chatModel)
             .put("temperature", 0.2)
+            .put("messages", messages)
+
+        return postChatCompletions(config, payload, readTimeoutMs = 60_000)
+            .map { extractAssistantText(it) }
+    }
+
+    fun summarizeLiveChapter(
+        config: AppConfig,
+        courseTitle: String,
+        startSec: Int,
+        endSec: Int,
+        segments: List<TranscriptSegment>,
+        anchors: List<VisualAnchor>,
+        previousTitles: List<String> = emptyList()
+    ): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("未配置阿里云 API Key"))
+        }
+        val (sys, usr) = CoreLogic.buildLiveChapterPrompt(
+            courseTitle, startSec, endSec, segments, anchors, previousTitles
+        )
+        val fastModel = if (config.chatModel.startsWith("qwen", ignoreCase = true)) {
+            "qwen-turbo"
+        } else {
+            config.chatModel
+        }
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", sys))
+            .put(JSONObject().put("role", "user").put("content", usr))
+
+        val payload = JSONObject()
+            .put("model", fastModel)
+            .put("max_tokens", 260)
+            .put("temperature", 0.2)
+            .put("messages", messages)
+
+        return postChatCompletions(config, payload, readTimeoutMs = 30_000)
+            .map { extractAssistantText(it) }
+    }
+
+    fun askOrEditSession(
+        config: AppConfig,
+        session: ClassSession,
+        userPrompt: String,
+        editMode: Boolean
+    ): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
+        }
+        val (sys, usr) = CoreLogic.buildFollowUpPrompt(session, userPrompt, editMode)
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", sys))
+            .put(JSONObject().put("role", "user").put("content", usr))
+
+        val payload = JSONObject()
+            .put("model", config.chatModel)
+            .put("temperature", 0.25)
             .put("messages", messages)
 
         return postChatCompletions(config, payload, readTimeoutMs = 60_000)

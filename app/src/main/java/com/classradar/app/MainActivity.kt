@@ -2,6 +2,7 @@ package com.classradar.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,11 +12,15 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -23,16 +28,22 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.Spannable
 import android.text.SpannableStringBuilder
+import android.text.TextPaint
 import android.text.TextWatcher
+import android.text.method.LinkMovementMethod
 import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,12 +59,17 @@ import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
 import com.classradar.app.core.CoreLogic.ClassSession
+import com.classradar.app.core.CoreLogic.LiveChapter
+import com.classradar.app.core.CoreLogic.QaMessage
 import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
+import com.classradar.app.core.NoteFormatter
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.net.DashScopeClient
 import com.classradar.app.service.ListenForegroundService
+import com.classradar.app.ui.MarkdownNoteRenderer
+import com.classradar.app.ui.MindMapView
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
@@ -71,12 +87,43 @@ class MainActivity : AppCompatActivity() {
     private var currentConfig = AppConfig()
     private var selectedChunkSec = 12
     private var activeTab = "listen"
-    private var activeSubTab = "transcript" // transcript | anchors | summary
+    private var activeSubTab = "transcript" // transcript | chapters | anchors | summary
+    private var summaryViewMode = "doc" // doc | mind
+    private var qaEditMode = false
     private var isSyncingFields = false
     private var pendingCameraFile: File? = null
     private var renderedAnchorsKey = ""
+    private var renderedChaptersKey = ""
+    private var renderedSummaryKey = ""
+    private var renderedQaKey = ""
+    private var renderedMindKey = ""
     private var topicSession: ClassSession? = null
     private var displayedTopics = emptyList<ClassroomTopics.Topic>()
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var loadedAudioPath = ""
+    private var audioSpeedIdx = 0
+    private val audioSpeeds = floatArrayOf(1.0f, 1.25f, 1.5f, 2.0f)
+    private var isUserSeekingAudio = false
+    private val audioUiHandler = Handler(Looper.getMainLooper())
+    private val audioTicker = object : Runnable {
+        override fun run() {
+            val mp = mediaPlayer ?: return
+            try {
+                if (mp.isPlaying) {
+                    val posMs = mp.currentPosition.coerceAtLeast(0)
+                    val durMs = mp.duration.coerceAtLeast(1)
+                    if (!isUserSeekingAudio) {
+                        audioSeekBar.max = durMs
+                        audioSeekBar.progress = posMs
+                    }
+                    audioTimeText.text = "${CoreLogic.formatClock(posMs / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
+                    audioUiHandler.postDelayed(this, 250L)
+                }
+            } catch (_: IllegalStateException) {
+            }
+        }
+    }
 
     private lateinit var courseTitleInput: EditText
     private lateinit var listenStatusPill: TextView
@@ -98,27 +145,57 @@ class MainActivity : AppCompatActivity() {
     private lateinit var micLevelBar: ProgressBar
     private lateinit var listenDetailText: TextView
 
+    private lateinit var audioPlayerCard: LinearLayout
+    private lateinit var audioSeekBar: SeekBar
+    private lateinit var audioTimeText: TextView
+    private lateinit var audioBack5Btn: TextView
+    private lateinit var audioPlayPauseBtn: TextView
+    private lateinit var audioFwd5Btn: TextView
+    private lateinit var audioSpeedBtn: TextView
+
     private lateinit var subTabTranscriptBtn: TextView
+    private lateinit var subTabChaptersBtn: TextView
     private lateinit var subTabAnchorsBtn: TextView
     private lateinit var subTabSummaryBtn: TextView
     private lateinit var subPanelTranscript: LinearLayout
+    private lateinit var subPanelChapters: LinearLayout
     private lateinit var subPanelAnchors: LinearLayout
     private lateinit var subPanelSummary: LinearLayout
+
+    private lateinit var chaptersHeaderLabel: TextView
+    private lateinit var triggerLiveChapterBtn: MaterialButton
+    private lateinit var chaptersEmptyState: LinearLayout
+    private lateinit var chaptersListLayout: LinearLayout
 
     private lateinit var anchorsHeaderLabel: TextView
     private lateinit var anchorsEmptyState: LinearLayout
     private lateinit var anchorsEmptyText: TextView
     private lateinit var anchorsListLayout: LinearLayout
     private lateinit var transcriptCountChip: TextView
+    private lateinit var transcriptSearchInput: EditText
     private lateinit var transcriptEmptyState: LinearLayout
     private lateinit var transcriptTextView: TextView
     private lateinit var manualNoteInput: EditText
     private lateinit var alertsCard: LinearLayout
     private lateinit var alertCountLabel: TextView
     private lateinit var alertsListText: TextView
+
+    private lateinit var summaryTemplateBtn: TextView
+    private lateinit var summaryModeDocBtn: TextView
+    private lateinit var summaryModeMindBtn: TextView
+    private lateinit var summaryTimelineScroll: HorizontalScrollView
+    private lateinit var summaryTimelineRow: LinearLayout
+    private lateinit var summaryDocContainer: LinearLayout
     private lateinit var extraNotesInput: EditText
     private lateinit var summarizeBtn: MaterialButton
-    private lateinit var summaryOutputText: TextView
+    private lateinit var summaryRichContainer: LinearLayout
+    private lateinit var summaryMindContainer: LinearLayout
+    private lateinit var mindMapView: MindMapView
+    private lateinit var qaModeAskBtn: TextView
+    private lateinit var qaModeEditBtn: TextView
+    private lateinit var qaHistoryLayout: LinearLayout
+    private lateinit var qaInput: EditText
+    private lateinit var qaSendBtn: MaterialButton
 
     private lateinit var archiveSearchInput: EditText
     private lateinit var archiveListLayout: LinearLayout
@@ -132,6 +209,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cfgKeywordsInput: EditText
     private lateinit var cfgVibrateSwitch: SwitchCompat
     private lateinit var cfgAutoPptSwitch: SwitchCompat
+    private lateinit var cfgLiveSummarySwitch: SwitchCompat
 
     private lateinit var navListenBtn: Button
     private lateinit var navArchiveBtn: Button
@@ -244,6 +322,11 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onDestroy() {
+        releaseAudioPlayer()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -279,27 +362,57 @@ class MainActivity : AppCompatActivity() {
         micLevelBar = findViewById(R.id.micLevelBar)
         listenDetailText = findViewById(R.id.listenDetailText)
 
+        audioPlayerCard = findViewById(R.id.audioPlayerCard)
+        audioSeekBar = findViewById(R.id.audioSeekBar)
+        audioTimeText = findViewById(R.id.audioTimeText)
+        audioBack5Btn = findViewById(R.id.audioBack5Btn)
+        audioPlayPauseBtn = findViewById(R.id.audioPlayPauseBtn)
+        audioFwd5Btn = findViewById(R.id.audioFwd5Btn)
+        audioSpeedBtn = findViewById(R.id.audioSpeedBtn)
+
         subTabTranscriptBtn = findViewById(R.id.subTabTranscriptBtn)
+        subTabChaptersBtn = findViewById(R.id.subTabChaptersBtn)
         subTabAnchorsBtn = findViewById(R.id.subTabAnchorsBtn)
         subTabSummaryBtn = findViewById(R.id.subTabSummaryBtn)
         subPanelTranscript = findViewById(R.id.subPanelTranscript)
+        subPanelChapters = findViewById(R.id.subPanelChapters)
         subPanelAnchors = findViewById(R.id.subPanelAnchors)
         subPanelSummary = findViewById(R.id.subPanelSummary)
+
+        chaptersHeaderLabel = findViewById(R.id.chaptersHeaderLabel)
+        triggerLiveChapterBtn = findViewById(R.id.triggerLiveChapterBtn)
+        chaptersEmptyState = findViewById(R.id.chaptersEmptyState)
+        chaptersListLayout = findViewById(R.id.chaptersListLayout)
 
         anchorsHeaderLabel = findViewById(R.id.anchorsHeaderLabel)
         anchorsEmptyState = findViewById(R.id.anchorsEmptyState)
         anchorsEmptyText = findViewById(R.id.anchorsEmptyText)
         anchorsListLayout = findViewById(R.id.anchorsListLayout)
         transcriptCountChip = findViewById(R.id.transcriptCountChip)
+        transcriptSearchInput = findViewById(R.id.transcriptSearchInput)
         transcriptEmptyState = findViewById(R.id.transcriptEmptyState)
         transcriptTextView = findViewById(R.id.transcriptTextView)
         manualNoteInput = findViewById(R.id.manualNoteInput)
         alertsCard = findViewById(R.id.alertsCard)
         alertCountLabel = findViewById(R.id.alertCountLabel)
         alertsListText = findViewById(R.id.alertsListText)
+
+        summaryTemplateBtn = findViewById(R.id.summaryTemplateBtn)
+        summaryModeDocBtn = findViewById(R.id.summaryModeDocBtn)
+        summaryModeMindBtn = findViewById(R.id.summaryModeMindBtn)
+        summaryTimelineScroll = findViewById(R.id.summaryTimelineScroll)
+        summaryTimelineRow = findViewById(R.id.summaryTimelineRow)
+        summaryDocContainer = findViewById(R.id.summaryDocContainer)
         extraNotesInput = findViewById(R.id.extraNotesInput)
         summarizeBtn = findViewById(R.id.summarizeBtn)
-        summaryOutputText = findViewById(R.id.summaryOutputText)
+        summaryRichContainer = findViewById(R.id.summaryRichContainer)
+        summaryMindContainer = findViewById(R.id.summaryMindContainer)
+        mindMapView = findViewById(R.id.mindMapView)
+        qaModeAskBtn = findViewById(R.id.qaModeAskBtn)
+        qaModeEditBtn = findViewById(R.id.qaModeEditBtn)
+        qaHistoryLayout = findViewById(R.id.qaHistoryLayout)
+        qaInput = findViewById(R.id.qaInput)
+        qaSendBtn = findViewById(R.id.qaSendBtn)
 
         archiveSearchInput = findViewById(R.id.archiveSearchInput)
         archiveListLayout = findViewById(R.id.archiveListLayout)
@@ -313,6 +426,7 @@ class MainActivity : AppCompatActivity() {
         cfgKeywordsInput = findViewById(R.id.cfgKeywordsInput)
         cfgVibrateSwitch = findViewById(R.id.cfgVibrateSwitch)
         cfgAutoPptSwitch = findViewById(R.id.cfgAutoPptSwitch)
+        cfgLiveSummarySwitch = findViewById(R.id.cfgLiveSummarySwitch)
 
         navListenBtn = findViewById(R.id.navListenBtn)
         navArchiveBtn = findViewById(R.id.navArchiveBtn)
@@ -325,8 +439,55 @@ class MainActivity : AppCompatActivity() {
         navSettingsBtn.setOnClickListener { switchTab("settings") }
 
         subTabTranscriptBtn.setOnClickListener { switchSubTab("transcript") }
+        subTabChaptersBtn.setOnClickListener { switchSubTab("chapters") }
         subTabAnchorsBtn.setOnClickListener { switchSubTab("anchors") }
         subTabSummaryBtn.setOnClickListener { switchSubTab("summary") }
+
+        audioPlayPauseBtn.setOnClickListener { toggleAudioPlayPause() }
+        audioBack5Btn.setOnClickListener { nudgeAudioByMs(-5000) }
+        audioFwd5Btn.setOnClickListener { nudgeAudioByMs(5000) }
+        audioSpeedBtn.setOnClickListener { cycleAudioSpeed() }
+        audioSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val durMs = (sb?.max ?: 0).coerceAtLeast(1)
+                    audioTimeText.text =
+                        "${CoreLogic.formatClock(progress / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                isUserSeekingAudio = true
+            }
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                isUserSeekingAudio = false
+                val targetMs = sb?.progress ?: 0
+                val mp = ensurePlayerPrepared(LiveState.currentSession.value.audioPath) ?: return
+                try {
+                    mp.seekTo(targetMs)
+                } catch (_: IllegalStateException) {
+                }
+            }
+        })
+
+        transcriptSearchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                renderTranscript(LiveState.currentSession.value)
+            }
+        })
+
+        triggerLiveChapterBtn.setOnClickListener { triggerLiveChapterNow() }
+
+        summaryTemplateBtn.setOnClickListener { showSummaryTemplateDialog() }
+        summaryModeDocBtn.setOnClickListener { setSummaryViewMode("doc") }
+        summaryModeMindBtn.setOnClickListener { setSummaryViewMode("mind") }
+        findViewById<MaterialButton>(R.id.mindMapResetBtn).setOnClickListener { mindMapView.resetViewport() }
+        findViewById<MaterialButton>(R.id.mindMapFullscreenBtn).setOnClickListener { openFullscreenMindMap() }
+
+        qaModeAskBtn.setOnClickListener { setQaMode(edit = false) }
+        qaModeEditBtn.setOnClickListener { setQaMode(edit = true) }
+        qaSendBtn.setOnClickListener { runAskOrEdit() }
 
         findViewById<Button>(R.id.ackAlertBtn).setOnClickListener {
             LiveState.activeBannerAlert.value = null
@@ -403,8 +564,10 @@ class MainActivity : AppCompatActivity() {
             if (LiveState.isListening.value) {
                 stopListenService()
             }
+            releaseAudioPlayer()
             LiveState.skippedSilenceCount.value = 0
             LiveState.elapsedSec.value = 0
+            LiveState.latestLiveChapter.value = ""
             LiveState.activeBannerAlert.value = null
             courseTitleInput.clearFocus()
             LiveState.currentSession.value = LiveState.createBlankSession()
@@ -570,6 +733,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
+            LiveState.isGeneratingLiveChapter.collect { generating ->
+                triggerLiveChapterBtn.isEnabled = !generating
+                triggerLiveChapterBtn.text = if (generating) "小结中..." else "✨ 立即小结"
+            }
+        }
+
+        lifecycleScope.launch {
             LiveState.toastMessage.collect { msg ->
                 if (!msg.isNullOrBlank()) {
                     toast(msg)
@@ -620,47 +790,12 @@ class MainActivity : AppCompatActivity() {
         micLevelBar.visibility = if (snap.listening) View.VISIBLE else View.GONE
 
         renderKnowledgeMap(snap.session)
+        syncAudioPlayerVisibility(snap.session, snap.listening)
+        subTabChaptersBtn.text = if (snap.session.chapters.isEmpty()) "即时小结" else "小结 (${snap.session.chapters.size})"
         subTabAnchorsBtn.text = "图/PPT (${snap.session.anchors.size})"
-        renderAnchorsList(snap.session.anchors)
-
-        transcriptCountChip.text = "${snap.session.segments.size} 段"
-        if (snap.session.segments.isEmpty()) {
-            transcriptEmptyState.visibility = View.VISIBLE
-            transcriptTextView.visibility = View.GONE
-            transcriptTextView.text = ""
-        } else {
-            transcriptEmptyState.visibility = View.GONE
-            transcriptTextView.visibility = View.VISIBLE
-            val ssb = SpannableStringBuilder()
-            snap.session.segments.forEachIndexed { idx, seg ->
-                if (idx > 0) ssb.append("\n\n")
-                val prefix = "[${seg.timeLabel}] "
-                val startPrefix = ssb.length
-                ssb.append(prefix)
-                ssb.setSpan(
-                    ForegroundColorSpan(ContextCompat.getColor(this, R.color.primary)),
-                    startPrefix,
-                    ssb.length,
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-
-                val bodyStart = ssb.length
-                ssb.append(seg.text)
-                val lowerText = seg.text.lowercase()
-                for (kw in seg.hits) {
-                    val idxHit = lowerText.indexOf(kw.lowercase())
-                    if (idxHit >= 0) {
-                        ssb.setSpan(
-                            BackgroundColorSpan(Color.parseColor("#FDE047")),
-                            bodyStart + idxHit,
-                            bodyStart + idxHit + kw.length,
-                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-                }
-            }
-            transcriptTextView.text = ssb
-        }
+        renderChaptersList(snap.session)
+        renderAnchorsList(snap.session)
+        renderTranscript(snap.session)
 
         if (snap.session.alerts.isEmpty()) {
             alertsCard.visibility = View.GONE
@@ -672,8 +807,324 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        summaryOutputText.text = snap.session.summary.ifBlank {
-            "课后点击上方按钮，自动提炼核心知识点、作业截止时间与 3 分钟复盘清单。"
+        renderRichSummaryAndMindMap(snap.session)
+        renderQaHistory(snap.session)
+    }
+
+    private fun renderTranscript(session: ClassSession) {
+        val query = transcriptSearchInput.text.toString().trim()
+        val filtered = if (query.isEmpty()) {
+            session.segments
+        } else {
+            val qLower = query.lowercase()
+            session.segments.filter {
+                it.text.lowercase().contains(qLower) || it.timeLabel.contains(qLower)
+            }
+        }
+        transcriptCountChip.text = if (query.isEmpty()) "${session.segments.size} 段" else "${filtered.size}/${session.segments.size}"
+        if (session.segments.isEmpty()) {
+            transcriptEmptyState.visibility = View.VISIBLE
+            transcriptTextView.visibility = View.GONE
+            transcriptTextView.text = ""
+            return
+        }
+        transcriptEmptyState.visibility = View.GONE
+        transcriptTextView.visibility = View.VISIBLE
+        if (filtered.isEmpty()) {
+            transcriptTextView.text = "未找到包含「$query」的字幕片段。"
+            return
+        }
+
+        val hasAudio = hasLocalAudio(session)
+        val ssb = SpannableStringBuilder()
+        val primaryColor = ContextCompat.getColor(this, R.color.home_primary)
+        filtered.forEachIndexed { idx, seg ->
+            if (idx > 0) ssb.append("\n\n")
+            val prefix = "[${seg.timeLabel}] "
+            val startPrefix = ssb.length
+            ssb.append(prefix)
+            if (hasAudio) {
+                ssb.setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) {
+                            seekAndPlayAudio(seg.timeSec)
+                        }
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = primaryColor
+                            ds.isUnderlineText = true
+                        }
+                    },
+                    startPrefix,
+                    ssb.length - 1,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            } else {
+                ssb.setSpan(
+                    ForegroundColorSpan(primaryColor),
+                    startPrefix,
+                    ssb.length,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+
+            val bodyStart = ssb.length
+            ssb.append(seg.text)
+            val lowerText = seg.text.lowercase()
+            for (kw in seg.hits) {
+                val idxHit = lowerText.indexOf(kw.lowercase())
+                if (idxHit >= 0) {
+                    ssb.setSpan(
+                        BackgroundColorSpan(Color.parseColor("#FDE047")),
+                        bodyStart + idxHit,
+                        bodyStart + idxHit + kw.length,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            if (query.isNotEmpty()) {
+                val qLower = query.lowercase()
+                var from = 0
+                while (true) {
+                    val hitIdx = lowerText.indexOf(qLower, from)
+                    if (hitIdx < 0) break
+                    ssb.setSpan(
+                        BackgroundColorSpan(Color.parseColor("#99F6E4")),
+                        bodyStart + hitIdx,
+                        bodyStart + hitIdx + query.length,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    from = hitIdx + query.length
+                }
+            }
+        }
+        transcriptTextView.text = ssb
+        transcriptTextView.movementMethod = LinkMovementMethod.getInstance()
+        transcriptTextView.highlightColor = Color.TRANSPARENT
+    }
+
+    private fun renderChaptersList(session: ClassSession) {
+        val chapters = session.chapters
+        chaptersHeaderLabel.text = "课中即时小结（${chapters.size}）"
+        val key = session.id + "|" + hasLocalAudio(session) + "|" +
+            chapters.joinToString("|") { "${it.id}:${it.title}:${it.bullets.size}:${it.anchorIds.size}" }
+        if (key == renderedChaptersKey) return
+        renderedChaptersKey = key
+
+        chaptersListLayout.removeAllViews()
+        summaryTimelineRow.removeAllViews()
+
+        if (chapters.isEmpty()) {
+            chaptersEmptyState.visibility = View.VISIBLE
+            summaryTimelineScroll.visibility = View.GONE
+            return
+        }
+        chaptersEmptyState.visibility = View.GONE
+        summaryTimelineScroll.visibility = View.VISIBLE
+
+        val hasAudio = hasLocalAudio(session)
+        val anchorMap = session.anchors.associateBy { it.id }
+
+        chapters.forEachIndexed { idx, ch ->
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#EEF7F3"))
+                    cornerRadius = dpPx(12).toFloat()
+                    setStroke(dpPx(1), Color.parseColor("#C7DFD5"))
+                }
+                setPadding(dpPx(11), dpPx(7), dpPx(11), dpPx(7))
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dpPx(8)
+                }
+                setOnClickListener {
+                    if (hasAudio) seekAndPlayAudio(ch.startSec)
+                    else switchSubTab("chapters")
+                }
+            }
+            chip.addView(TextView(this).apply {
+                text = if (hasAudio) "▶ ${ch.timeRangeLabel}" else ch.timeRangeLabel
+                textSize = 10.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            chip.addView(TextView(this).apply {
+                text = ch.title
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                maxLines = 1
+            })
+            summaryTimelineRow.addView(chip)
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
+                setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dpPx(10)
+                }
+            }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val timePill = TextView(this).apply {
+                text = if (hasAudio) "▶ ${ch.timeRangeLabel}" else ch.timeRangeLabel
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_badge)
+                setPadding(dpPx(8), dpPx(3), dpPx(8), dpPx(3))
+                if (hasAudio) {
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { seekAndPlayAudio(ch.startSec) }
+                }
+            }
+            val titleTv = TextView(this).apply {
+                text = "${idx + 1}. ${ch.title}"
+                textSize = 14f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(dpPx(8), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            topRow.addView(timePill)
+            topRow.addView(titleTv)
+            card.addView(topRow)
+
+            for (bullet in ch.bullets) {
+                val bRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dpPx(2), dpPx(4), 0, 0)
+                }
+                bRow.addView(TextView(this).apply {
+                    text = "• "
+                    textSize = 13.5f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                })
+                bRow.addView(TextView(this).apply {
+                    text = MarkdownNoteRenderer.formatInline(this@MainActivity, bullet)
+                    textSize = 13f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
+                    setLineSpacing(0f, 1.35f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                card.addView(bRow)
+            }
+
+            val thumbs = ch.anchorIds.mapNotNull { anchorMap[it] }
+                .filter { it.imagePath.isNotBlank() && File(it.imagePath).exists() }
+                .take(3)
+            if (thumbs.isNotEmpty()) {
+                val thumbRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dpPx(8), 0, 0)
+                }
+                for (anc in thumbs) {
+                    val bmp = decodeSampledBitmap(anc.imagePath, maxSide = 220) ?: continue
+                    val iv = ImageView(this).apply {
+                        setImageBitmap(bmp)
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        layoutParams = LinearLayout.LayoutParams(dpPx(84), dpPx(56)).apply {
+                            marginEnd = dpPx(8)
+                        }
+                        setOnClickListener { switchSubTab("anchors") }
+                    }
+                    thumbRow.addView(iv)
+                }
+                card.addView(thumbRow)
+            }
+
+            chaptersListLayout.addView(card)
+        }
+    }
+
+    private fun renderRichSummaryAndMindMap(session: ClassSession) {
+        summaryTemplateBtn.text = "${CoreLogic.templateLabel(session.summaryTemplate)} ⇄"
+        val sumKey = "${session.id}:${session.summary.hashCode()}:${session.summary.length}"
+        if (sumKey != renderedSummaryKey) {
+            renderedSummaryKey = sumKey
+            MarkdownNoteRenderer.render(
+                context = this,
+                container = summaryRichContainer,
+                markdown = session.summary,
+                onToggleChecklist = { lineIdx ->
+                    val cur = LiveState.currentSession.value
+                    val toggled = NoteFormatter.toggleChecklistLine(cur.summary, lineIdx)
+                    if (toggled != cur.summary) {
+                        val saved = repo.upsertSession(cur.copy(summary = toggled))
+                        LiveState.currentSession.value = saved
+                    }
+                }
+            )
+        }
+
+        val mindKey = "${session.id}:${session.courseTitle}:${session.summary.hashCode()}:${session.chapters.size}:${session.anchors.size}"
+        if (mindKey != renderedMindKey) {
+            renderedMindKey = mindKey
+            mindMapView.setMindNode(NoteFormatter.buildMindMap(session))
+        }
+    }
+
+    private fun renderQaHistory(session: ClassSession) {
+        val qaKey = "${session.id}:${session.qaHistory.size}:${session.qaHistory.lastOrNull()?.id.orEmpty()}"
+        if (qaKey == renderedQaKey) return
+        renderedQaKey = qaKey
+
+        qaHistoryLayout.removeAllViews()
+        if (session.qaHistory.isEmpty()) return
+
+        for (msg in session.qaHistory.takeLast(8)) {
+            val isUser = msg.role == "user"
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(if (isUser) Color.parseColor("#E3F2EC") else Color.parseColor("#F8FBFA"))
+                    cornerRadius = dpPx(12).toFloat()
+                    setStroke(dpPx(1), Color.parseColor(if (isUser) "#B8DDD0" else "#DCE8E2"))
+                }
+                setPadding(dpPx(10), dpPx(8), dpPx(10), dpPx(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dpPx(7)
+                    if (isUser) marginStart = dpPx(28) else marginEnd = dpPx(12)
+                }
+            }
+            bubble.addView(TextView(this).apply {
+                text = if (isUser) "你 · ${msg.timeLabel}" else "课堂助教 · ${msg.timeLabel}"
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_muted))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            if (isUser) {
+                bubble.addView(TextView(this).apply {
+                    text = msg.content
+                    textSize = 13.5f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
+                    setPadding(0, dpPx(3), 0, 0)
+                })
+            } else {
+                val replyBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dpPx(2), 0, 0)
+                }
+                MarkdownNoteRenderer.render(this, replyBox, msg.content, emptyPlaceholder = "")
+                bubble.addView(replyBox)
+            }
+            qaHistoryLayout.addView(bubble)
         }
     }
 
@@ -699,9 +1150,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderAnchorsList(anchors: List<VisualAnchor>) {
+    private fun renderAnchorsList(session: ClassSession) {
+        val anchors = session.anchors
+        val hasAudio = hasLocalAudio(session)
         anchorsHeaderLabel.text = "音-图-PPT 锚定时间轴（${anchors.size}）"
-        val key = anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
+        val key = "$hasAudio|" + anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
         if (key == renderedAnchorsKey) return
         renderedAnchorsKey = key
 
@@ -774,6 +1227,15 @@ class MainActivity : AppCompatActivity() {
             val btnBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, 10, 0, 0)
+            }
+            if (hasAudio) {
+                val playBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "▶ 回听"
+                    textSize = 11.5f
+                    setOnClickListener { seekAndPlayAudio(anc.timeSec) }
+                }
+                btnBar.addView(playBtn)
+                btnBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
             }
             if (anc.imagePath.isNotBlank()) {
                 val ocrBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
@@ -886,13 +1348,14 @@ class MainActivity : AppCompatActivity() {
     private fun switchSubTab(sub: String) {
         activeSubTab = sub
         subPanelTranscript.visibility = if (sub == "transcript") View.VISIBLE else View.GONE
+        subPanelChapters.visibility = if (sub == "chapters") View.VISIBLE else View.GONE
         subPanelAnchors.visibility = if (sub == "anchors") View.VISIBLE else View.GONE
         subPanelSummary.visibility = if (sub == "summary") View.VISIBLE else View.GONE
 
-        val primaryColor = ContextCompat.getColor(this, R.color.primary)
         val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
         val map = mapOf(
             "transcript" to subTabTranscriptBtn,
+            "chapters" to subTabChaptersBtn,
             "anchors" to subTabAnchorsBtn,
             "summary" to subTabSummaryBtn
         )
@@ -902,6 +1365,362 @@ class MainActivity : AppCompatActivity() {
             btn.setTextColor(if (selected) Color.WHITE else mutedColor)
         }
     }
+
+    private fun setSummaryViewMode(mode: String) {
+        summaryViewMode = mode
+        val isDoc = mode == "doc"
+        summaryDocContainer.visibility = if (isDoc) View.VISIBLE else View.GONE
+        summaryMindContainer.visibility = if (isDoc) View.GONE else View.VISIBLE
+        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
+        summaryModeDocBtn.setBackgroundResource(if (isDoc) R.drawable.bg_segment_active else 0)
+        summaryModeDocBtn.setTextColor(if (isDoc) Color.WHITE else mutedColor)
+        summaryModeMindBtn.setBackgroundResource(if (!isDoc) R.drawable.bg_segment_active else 0)
+        summaryModeMindBtn.setTextColor(if (!isDoc) Color.WHITE else mutedColor)
+        if (!isDoc) {
+            mindMapView.setMindNode(NoteFormatter.buildMindMap(LiveState.currentSession.value))
+        }
+    }
+
+    private fun setQaMode(edit: Boolean) {
+        qaEditMode = edit
+        val primary = ContextCompat.getColor(this, R.color.home_primary)
+        qaModeAskBtn.setBackgroundResource(if (!edit) R.drawable.bg_segment_active else R.drawable.bg_home_badge)
+        qaModeAskBtn.setTextColor(if (!edit) Color.WHITE else primary)
+        qaModeEditBtn.setBackgroundResource(if (edit) R.drawable.bg_segment_active else R.drawable.bg_home_badge)
+        qaModeEditBtn.setTextColor(if (edit) Color.WHITE else primary)
+        qaInput.hint = if (edit) {
+            "输入修改要求（如：把命令总结得更精简，增加易错点对比）"
+        } else {
+            "向本课提问（如：为什么需要 .PHONY？）"
+        }
+    }
+
+    private fun showSummaryTemplateDialog() {
+        val cur = LiveState.currentSession.value
+        val labels = CoreLogic.ALL_TEMPLATES.map { CoreLogic.templateLabel(it) }.toTypedArray()
+        val checked = CoreLogic.ALL_TEMPLATES.indexOf(cur.summaryTemplate).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("选择 AI 纪要模板")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                val chosen = CoreLogic.ALL_TEMPLATES[which]
+                val saved = repo.upsertSession(cur.copy(summaryTemplate = chosen))
+                LiveState.currentSession.value = saved
+                dialog.dismiss()
+                toast("已切换为「${CoreLogic.templateLabel(chosen)}」模板，点「生成课堂融合纪要」生效")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun openFullscreenMindMap() {
+        val session = LiveState.currentSession.value
+        val dialog = Dialog(this, R.style.Theme_ClassRadar)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#F3FAF6"))
+        }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpPx(14), dpPx(12), dpPx(14), dpPx(10))
+        }
+        val title = TextView(this).apply {
+            text = "${session.courseTitle.ifBlank { "课堂" }} · 思维脑图"
+            textSize = 16f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val fullMind = MindMapView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            setMindNode(NoteFormatter.buildMindMap(session))
+        }
+        val resetBtn = TextView(this).apply {
+            text = "重置"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_badge)
+            setPadding(dpPx(12), dpPx(6), dpPx(12), dpPx(6))
+            setOnClickListener { fullMind.resetViewport() }
+        }
+        val closeBtn = TextView(this).apply {
+            text = "关闭"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_brand)
+            setPadding(dpPx(12), dpPx(6), dpPx(12), dpPx(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dpPx(8) }
+            setOnClickListener { dialog.dismiss() }
+        }
+        topBar.addView(title)
+        topBar.addView(resetBtn)
+        topBar.addView(closeBtn)
+        root.addView(topBar)
+        root.addView(fullMind)
+        dialog.setContentView(root)
+        dialog.show()
+    }
+
+    private fun triggerLiveChapterNow() {
+        currentConfig = repo.loadConfig()
+        if (currentConfig.apiKey.isBlank()) {
+            toast("请先在「设置」页配置阿里云 API Key")
+            switchTab("settings")
+            return
+        }
+        if (LiveState.isListening.value) {
+            sendServiceAction(ListenForegroundService.ACTION_TRIGGER_LIVE_CHAPTER)
+            return
+        }
+        val cur = LiveState.currentSession.value
+        val lastEndSec = cur.chapters.lastOrNull()?.endSec ?: -1
+        val pendingSegs = if (lastEndSec < 0) cur.segments else cur.segments.filter { it.timeSec > lastEndSec }
+        val pendingAnchors = if (lastEndSec < 0) cur.anchors else cur.anchors.filter { it.timeSec > lastEndSec }
+        if (pendingSegs.sumOf { it.text.length } < 16 && pendingAnchors.isEmpty()) {
+            toast("当前暂无足够新增字幕或画面可生成小结")
+            return
+        }
+        if (!LiveState.isGeneratingLiveChapter.compareAndSet(false, true)) return
+        val startSec = pendingSegs.firstOrNull()?.timeSec
+            ?: pendingAnchors.minOfOrNull { it.timeSec }
+            ?: lastEndSec.coerceAtLeast(0)
+        val endSec = maxOf(
+            pendingSegs.lastOrNull()?.timeSec ?: startSec,
+            pendingAnchors.maxOfOrNull { it.timeSec } ?: startSec,
+            cur.audioDurationSec
+        )
+        val sessionId = cur.id
+        lifecycleScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    DashScopeClient.summarizeLiveChapter(
+                        config = currentConfig,
+                        courseTitle = cur.courseTitle,
+                        startSec = startSec,
+                        endSec = endSec,
+                        segments = pendingSegs,
+                        anchors = pendingAnchors,
+                        previousTitles = cur.chapters.map { it.title }
+                    )
+                }
+                res.onSuccess { raw ->
+                    val ch = CoreLogic.parseLiveChapterResponse(raw, startSec, endSec, pendingAnchors.map { it.id })
+                    if (ch != null && LiveState.currentSession.value.id == sessionId) {
+                        val latest = LiveState.currentSession.value
+                        val saved = repo.upsertSession(latest.copy(chapters = latest.chapters + ch))
+                        LiveState.currentSession.value = saved
+                        toast("已生成小结：${ch.title}")
+                    }
+                }.onFailure { err ->
+                    toast("即时小结失败：${err.message}")
+                }
+            } finally {
+                LiveState.isGeneratingLiveChapter.value = false
+            }
+        }
+    }
+
+    private fun runAskOrEdit() {
+        currentConfig = repo.loadConfig()
+        if (currentConfig.apiKey.isBlank()) {
+            toast("请先在「设置」页配置阿里云 API Key")
+            switchTab("settings")
+            return
+        }
+        val prompt = qaInput.text.toString().trim()
+        if (prompt.isEmpty()) return
+        val cur = LiveState.currentSession.value
+        if (cur.segments.isEmpty() && cur.anchors.isEmpty() && cur.summary.isBlank() && cur.extraNotes.isBlank()) {
+            toast("请先录制课堂、抓拍 PPT 或填入笔记后再提问")
+            return
+        }
+
+        val editMode = qaEditMode
+        qaInput.setText("")
+        qaSendBtn.isEnabled = false
+        qaSendBtn.text = "..."
+
+        val sessionId = cur.id
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                DashScopeClient.askOrEditSession(currentConfig, cur, prompt, editMode)
+            }
+            qaSendBtn.isEnabled = true
+            qaSendBtn.text = "发送"
+            res.onSuccess { reply ->
+                if (reply.isBlank() || LiveState.currentSession.value.id != sessionId) return@onSuccess
+                val latest = LiveState.currentSession.value
+                if (editMode) {
+                    val saved = repo.upsertSession(latest.copy(summary = reply))
+                    LiveState.currentSession.value = saved
+                    setSummaryViewMode("doc")
+                    toast("AI 纪要已按要求更新")
+                } else {
+                    val nowLabel = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                    val nextQa = latest.qaHistory + listOf(
+                        QaMessage("q-${System.currentTimeMillis()}", "user", prompt, nowLabel),
+                        QaMessage("a-${System.currentTimeMillis() + 1}", "assistant", reply, nowLabel)
+                    )
+                    val saved = repo.upsertSession(latest.copy(qaHistory = nextQa))
+                    LiveState.currentSession.value = saved
+                }
+            }.onFailure { err ->
+                toast("请求失败：${err.message}")
+            }
+        }
+    }
+
+    private fun hasLocalAudio(session: ClassSession): Boolean {
+        if (session.audioPath.isBlank()) return false
+        val f = File(session.audioPath)
+        return f.exists() && f.length() > 44L
+    }
+
+    private fun syncAudioPlayerVisibility(session: ClassSession, isListening: Boolean) {
+        val available = !isListening && hasLocalAudio(session)
+        if (!available) {
+            audioPlayerCard.visibility = View.GONE
+            if (isListening) releaseAudioPlayer()
+            return
+        }
+        audioPlayerCard.visibility = View.VISIBLE
+        if (loadedAudioPath.isNotEmpty() && loadedAudioPath != session.audioPath) {
+            releaseAudioPlayer()
+        }
+        val mp = mediaPlayer
+        if (mp == null) {
+            val estSec = session.audioDurationSec.takeIf { it > 0 }
+                ?: ((File(session.audioPath).length() - 44L).coerceAtLeast(0L) / 32000L).toInt()
+            audioSeekBar.max = (estSec * 1000).coerceAtLeast(1000)
+            audioSeekBar.progress = 0
+            audioTimeText.text = "00:00 / ${CoreLogic.formatClock(estSec)}"
+            audioPlayPauseBtn.text = "▶"
+        }
+    }
+
+    private fun ensurePlayerPrepared(path: String): MediaPlayer? {
+        if (path.isBlank() || !File(path).exists()) return null
+        if (mediaPlayer != null && loadedAudioPath == path) return mediaPlayer
+        releaseAudioPlayer()
+        return try {
+            MediaPlayer().apply {
+                setDataSource(path)
+                prepare()
+                setOnCompletionListener {
+                    audioPlayPauseBtn.text = "▶"
+                    audioSeekBar.progress = 0
+                    audioTimeText.text = "00:00 / ${CoreLogic.formatClock(duration / 1000)}"
+                    audioUiHandler.removeCallbacks(audioTicker)
+                }
+                audioSeekBar.max = duration.coerceAtLeast(1)
+                audioTimeText.text = "00:00 / ${CoreLogic.formatClock(duration / 1000)}"
+                mediaPlayer = this
+                loadedAudioPath = path
+            }
+        } catch (e: Exception) {
+            toast("音频加载失败：${e.message}")
+            null
+        }
+    }
+
+    private fun toggleAudioPlayPause() {
+        val session = LiveState.currentSession.value
+        val mp = ensurePlayerPrepared(session.audioPath) ?: run {
+            toast("本节暂无本地录音文件")
+            return
+        }
+        try {
+            if (mp.isPlaying) {
+                mp.pause()
+                audioPlayPauseBtn.text = "▶"
+                audioUiHandler.removeCallbacks(audioTicker)
+            } else {
+                mp.start()
+                applyPlaybackSpeed(mp)
+                audioPlayPauseBtn.text = "⏸"
+                audioUiHandler.removeCallbacks(audioTicker)
+                audioUiHandler.post(audioTicker)
+            }
+        } catch (_: IllegalStateException) {
+        }
+    }
+
+    private fun seekAndPlayAudio(timeSec: Int) {
+        if (LiveState.isListening.value) {
+            toast("请先停止当前听课录音，再回放原声")
+            return
+        }
+        val session = LiveState.currentSession.value
+        val mp = ensurePlayerPrepared(session.audioPath) ?: run {
+            toast("本节暂无本地录音文件")
+            return
+        }
+        try {
+            val targetMs = (timeSec * 1000).coerceIn(0, (mp.duration - 200).coerceAtLeast(0))
+            mp.seekTo(targetMs)
+            if (!mp.isPlaying) {
+                mp.start()
+            }
+            applyPlaybackSpeed(mp)
+            audioPlayPauseBtn.text = "⏸"
+            audioSeekBar.max = mp.duration.coerceAtLeast(1)
+            audioSeekBar.progress = targetMs
+            audioTimeText.text = "${CoreLogic.formatClock(targetMs / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
+            audioUiHandler.removeCallbacks(audioTicker)
+            audioUiHandler.post(audioTicker)
+        } catch (_: IllegalStateException) {
+        }
+    }
+
+    private fun nudgeAudioByMs(deltaMs: Int) {
+        val mp = ensurePlayerPrepared(LiveState.currentSession.value.audioPath) ?: return
+        try {
+            val next = (mp.currentPosition + deltaMs).coerceIn(0, mp.duration.coerceAtLeast(0))
+            mp.seekTo(next)
+            audioSeekBar.progress = next
+            audioTimeText.text = "${CoreLogic.formatClock(next / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
+        } catch (_: IllegalStateException) {
+        }
+    }
+
+    private fun cycleAudioSpeed() {
+        audioSpeedIdx = (audioSpeedIdx + 1) % audioSpeeds.size
+        val spd = audioSpeeds[audioSpeedIdx]
+        audioSpeedBtn.text = "${spd}x"
+        mediaPlayer?.let { mp ->
+            if (mp.isPlaying) applyPlaybackSpeed(mp)
+        }
+    }
+
+    private fun applyPlaybackSpeed(mp: MediaPlayer) {
+        try {
+            mp.playbackParams = mp.playbackParams.setSpeed(audioSpeeds[audioSpeedIdx])
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releaseAudioPlayer() {
+        audioUiHandler.removeCallbacks(audioTicker)
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Throwable) {
+        }
+        mediaPlayer = null
+        loadedAudioPath = ""
+    }
+
+    private fun dpPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
 
     private fun switchTab(tab: String) {
         activeTab = tab
@@ -943,6 +1762,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startListenService() {
+        releaseAudioPlayer()
         repo.upsertSession(LiveState.currentSession.value)
         val intent = Intent(this, ListenForegroundService::class.java).apply {
             action = ListenForegroundService.ACTION_START
@@ -1054,16 +1874,25 @@ class MainActivity : AppCompatActivity() {
             cur = cur.copy(anchors = enrichedAnchors, extraNotes = extra)
 
             val res = withContext(Dispatchers.IO) {
-                DashScopeClient.summarizeClass(currentConfig, cur.courseTitle, transcript, extra, enrichedAnchors)
+                DashScopeClient.summarizeClass(
+                    config = currentConfig,
+                    courseTitle = cur.courseTitle,
+                    transcript = transcript,
+                    extraNotes = extra,
+                    anchors = enrichedAnchors,
+                    template = cur.summaryTemplate,
+                    chapters = cur.chapters
+                )
             }
             summarizeBtn.isEnabled = true
-            summarizeBtn.text = "✨ 一键融合总结（音 + 图 + PPT）"
+            summarizeBtn.text = "生成课堂融合纪要"
 
             res.onSuccess { summary ->
                 val saved = repo.upsertSession(cur.copy(summary = summary))
                 LiveState.currentSession.value = saved
                 switchSubTab("summary")
-                toast("音-图-PPT 融合总结已生成")
+                setSummaryViewMode("doc")
+                toast("音-图-PPT 融合纪要已生成")
             }.onFailure { err ->
                 LiveState.currentSession.value = repo.upsertSession(cur)
                 toast("生成总结失败：${err.message}")
@@ -1136,6 +1965,10 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f
                 setOnClickListener {
                     if (LiveState.isListening.value) stopListenService()
+                    releaseAudioPlayer()
+                    LiveState.latestLiveChapter.value = session.chapters.lastOrNull()?.let {
+                        "✨ [${it.timeRangeLabel}] ${it.title}"
+                    }.orEmpty()
                     LiveState.currentSession.value = session
                     switchTab("listen")
                     toast("已加载「${session.courseTitle}」")
@@ -1178,6 +2011,7 @@ class MainActivity : AppCompatActivity() {
         cfgKeywordsInput.setText(currentConfig.keywords.joinToString(", "))
         cfgVibrateSwitch.isChecked = currentConfig.vibrate
         cfgAutoPptSwitch.isChecked = currentConfig.autoCapturePpt
+        cfgLiveSummarySwitch.isChecked = currentConfig.liveSummaryEnabled
         refreshChunkButtons()
     }
 
@@ -1193,7 +2027,9 @@ class MainActivity : AppCompatActivity() {
             vadThreshold = currentConfig.vadThreshold,
             keywords = kws.ifEmpty { CoreLogic.DEFAULT_KEYWORDS },
             vibrate = cfgVibrateSwitch.isChecked,
-            autoCapturePpt = cfgAutoPptSwitch.isChecked
+            autoCapturePpt = cfgAutoPptSwitch.isChecked,
+            liveSummaryEnabled = cfgLiveSummarySwitch.isChecked,
+            liveSummaryIntervalMin = currentConfig.liveSummaryIntervalMin
         )
     }
 

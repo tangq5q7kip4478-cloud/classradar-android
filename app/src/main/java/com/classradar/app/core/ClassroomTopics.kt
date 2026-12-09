@@ -35,6 +35,10 @@ object ClassroomTopics {
     fun forSession(session: ClassSession): List<Topic> {
         val candidates = sequence {
             yieldAll(summaryTopics(session.summary))
+            for (chapter in session.chapters.asReversed()) {
+                val detail = chapter.bullets.joinToString("\n").ifBlank { chapter.title }
+                yield(makeTopic(chapter.title, "即时小结 · ${chapter.timeRangeLabel}", detail))
+            }
             for (anchor in session.anchors) {
                 if (anchor.kind == "key_mark") {
                     val closestSegment = session.segments.minByOrNull { abs(it.timeSec.toLong() - anchor.timeSec) }

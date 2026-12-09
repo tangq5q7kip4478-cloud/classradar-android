@@ -6,6 +6,8 @@ import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
 import com.classradar.app.core.CoreLogic.AppConfig
 import com.classradar.app.core.CoreLogic.ClassSession
+import com.classradar.app.core.CoreLogic.LiveChapter
+import com.classradar.app.core.CoreLogic.QaMessage
 import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,8 @@ object LiveState {
     val pendingChunks = MutableStateFlow(0)
     val statusText = MutableStateFlow("准备就绪 · 支持息屏后台持续收音")
     val latestCaption = MutableStateFlow("等待语音或点击截PPT/拍板书...")
+    val latestLiveChapter = MutableStateFlow("")
+    val isGeneratingLiveChapter = MutableStateFlow(false)
     val activeBannerAlert = MutableStateFlow<AlertHit?>(null)
     val toastMessage = MutableStateFlow<String?>(null)
 
@@ -55,6 +59,17 @@ class AppRepository(context: Context) {
         val dir = File(appCtx.filesDir, "captures")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun audioDir(): File {
+        val dir = File(appCtx.filesDir, "audio")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun audioFileForSession(sessionId: String): File {
+        val safe = sessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return File(audioDir(), "$safe.wav")
     }
 
     fun saveBitmapAsJpeg(bitmap: Bitmap, prefix: String, maxSide: Int = 1280, quality: Int = 78): File {
@@ -98,7 +113,9 @@ class AppRepository(context: Context) {
             vadThreshold = prefs.getFloat("vadThreshold", 0.015f).toDouble(),
             keywords = keywords.ifEmpty { CoreLogic.DEFAULT_KEYWORDS },
             vibrate = prefs.getBoolean("vibrate", true),
-            autoCapturePpt = prefs.getBoolean("autoCapturePpt", false)
+            autoCapturePpt = prefs.getBoolean("autoCapturePpt", false),
+            liveSummaryEnabled = prefs.getBoolean("liveSummaryEnabled", true),
+            liveSummaryIntervalMin = prefs.getInt("liveSummaryIntervalMin", 3).coerceIn(1, 15)
         )
     }
 
@@ -114,6 +131,8 @@ class AppRepository(context: Context) {
             .putString("keywords", cfg.keywords.joinToString(", "))
             .putBoolean("vibrate", cfg.vibrate)
             .putBoolean("autoCapturePpt", cfg.autoCapturePpt)
+            .putBoolean("liveSummaryEnabled", cfg.liveSummaryEnabled)
+            .putInt("liveSummaryIntervalMin", cfg.liveSummaryIntervalMin.coerceIn(1, 15))
             .apply()
     }
 
@@ -144,7 +163,14 @@ class AppRepository(context: Context) {
 
     @Synchronized
     fun deleteSession(id: String) {
-        val next = listSessions().filter { it.id != id }
+        val all = listSessions()
+        all.firstOrNull { it.id == id }?.audioPath?.takeIf { it.isNotBlank() }?.let { path ->
+            try {
+                File(path).delete()
+            } catch (_: Exception) {
+            }
+        }
+        val next = all.filter { it.id != id }
         writeSessions(next)
     }
 
@@ -197,6 +223,35 @@ class AppRepository(context: Context) {
             )
         }
 
+        val chapters = JSONArray()
+        s.chapters.forEach { ch ->
+            val bullets = JSONArray()
+            ch.bullets.forEach { bullets.put(it) }
+            val aIds = JSONArray()
+            ch.anchorIds.forEach { aIds.put(it) }
+            chapters.put(
+                JSONObject()
+                    .put("id", ch.id)
+                    .put("startSec", ch.startSec)
+                    .put("endSec", ch.endSec)
+                    .put("timeRangeLabel", ch.timeRangeLabel)
+                    .put("title", ch.title)
+                    .put("bullets", bullets)
+                    .put("anchorIds", aIds)
+            )
+        }
+
+        val qaArr = JSONArray()
+        s.qaHistory.forEach { q ->
+            qaArr.put(
+                JSONObject()
+                    .put("id", q.id)
+                    .put("role", q.role)
+                    .put("content", q.content)
+                    .put("timeLabel", q.timeLabel)
+            )
+        }
+
         return JSONObject()
             .put("id", s.id)
             .put("courseTitle", s.courseTitle)
@@ -207,6 +262,11 @@ class AppRepository(context: Context) {
             .put("anchors", anchors)
             .put("extraNotes", s.extraNotes)
             .put("summary", s.summary)
+            .put("chapters", chapters)
+            .put("audioPath", s.audioPath)
+            .put("audioDurationSec", s.audioDurationSec)
+            .put("summaryTemplate", s.summaryTemplate)
+            .put("qaHistory", qaArr)
     }
 
     private fun sessionFromJson(obj: JSONObject): ClassSession {
@@ -261,6 +321,41 @@ class AppRepository(context: Context) {
             )
         }
 
+        val chArr = obj.optJSONArray("chapters") ?: JSONArray()
+        val chapters = ArrayList<LiveChapter>(chArr.length())
+        for (i in 0 until chArr.length()) {
+            val o = chArr.getJSONObject(i)
+            val bArr = o.optJSONArray("bullets") ?: JSONArray()
+            val bullets = (0 until bArr.length()).map { bArr.getString(it) }
+            val aArr = o.optJSONArray("anchorIds") ?: JSONArray()
+            val anchorIds = (0 until aArr.length()).map { aArr.getString(it) }
+            chapters.add(
+                LiveChapter(
+                    id = o.optString("id"),
+                    startSec = o.optInt("startSec"),
+                    endSec = o.optInt("endSec"),
+                    timeRangeLabel = o.optString("timeRangeLabel", "00:00-00:00"),
+                    title = o.optString("title"),
+                    bullets = bullets,
+                    anchorIds = anchorIds
+                )
+            )
+        }
+
+        val qaArr = obj.optJSONArray("qaHistory") ?: JSONArray()
+        val qaHistory = ArrayList<QaMessage>(qaArr.length())
+        for (i in 0 until qaArr.length()) {
+            val o = qaArr.getJSONObject(i)
+            qaHistory.add(
+                QaMessage(
+                    id = o.optString("id"),
+                    role = o.optString("role", "assistant"),
+                    content = o.optString("content"),
+                    timeLabel = o.optString("timeLabel")
+                )
+            )
+        }
+
         return ClassSession(
             id = obj.optString("id"),
             courseTitle = obj.optString("courseTitle", "未命名课堂"),
@@ -270,7 +365,12 @@ class AppRepository(context: Context) {
             alerts = alerts,
             anchors = anchors,
             extraNotes = obj.optString("extraNotes"),
-            summary = obj.optString("summary")
+            summary = obj.optString("summary"),
+            chapters = chapters,
+            audioPath = obj.optString("audioPath"),
+            audioDurationSec = obj.optInt("audioDurationSec"),
+            summaryTemplate = obj.optString("summaryTemplate", CoreLogic.TEMPLATE_EXAM),
+            qaHistory = qaHistory
         )
     }
 }

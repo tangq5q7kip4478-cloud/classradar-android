@@ -37,6 +37,7 @@ class FloatingOverlayController(
     private var pillLabel: TextView? = null
     private var panelHeaderText: TextView? = null
     private var panelCaptionText: TextView? = null
+    private var panelChapterText: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var expanded = false
 
@@ -132,9 +133,28 @@ class FloatingOverlayController(
                 setPadding(dp(10), dp(7), dp(10), dp(7))
             }
 
+            val chapterTv = TextView(context).apply {
+                text = ""
+                setTextColor(Color.parseColor("#A7F3D0"))
+                textSize = 11f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = dp(296)
+                background = makeBox("#113530", 10f, "#2F8578", 1f)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                visibility = View.GONE
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.topMargin = dp(6)
+                layoutParams = lp
+            }
+
             panel.addView(topRow)
             panel.addView(btnRow)
             panel.addView(captionTv)
+            panel.addView(chapterTv)
 
             container.addView(pill)
             container.addView(panel)
@@ -148,6 +168,7 @@ class FloatingOverlayController(
             pillLabel = pText
             panelHeaderText = headerTv
             panelCaptionText = captionTv
+            panelChapterText = chapterTv
             layoutParams = lp
 
             windowManager.addView(container, lp)
@@ -158,7 +179,13 @@ class FloatingOverlayController(
         }
     }
 
-    fun updateStatus(isListening: Boolean, elapsedSec: Int, screenLinked: Boolean, caption: String) {
+    fun updateStatus(
+        isListening: Boolean,
+        elapsedSec: Int,
+        screenLinked: Boolean,
+        caption: String,
+        liveChapter: String = ""
+    ) {
         val runUpdate = {
             if (rootView != null) {
                 val dot = if (isListening) "🔴" else "⚪"
@@ -168,6 +195,12 @@ class FloatingOverlayController(
                 panelHeaderText?.text = "$dot $clock${if (isListening) " · 听课中" else " · 待机"}$linkTag"
                 if (caption.isNotBlank()) {
                     panelCaptionText?.text = caption
+                }
+                if (liveChapter.isNotBlank()) {
+                    panelChapterText?.text = liveChapter
+                    panelChapterText?.visibility = View.VISIBLE
+                } else {
+                    panelChapterText?.visibility = View.GONE
                 }
             }
         }
@@ -190,6 +223,7 @@ class FloatingOverlayController(
         pillLabel = null
         panelHeaderText = null
         panelCaptionText = null
+        panelChapterText = null
         layoutParams = null
         expanded = false
     }

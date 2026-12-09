@@ -1,13 +1,13 @@
-# ClassRadar 课堂雷达（v1.2.0）
+# ClassRadar 课堂雷达（v1.3.0）
 
-专为安卓手机打造的 **「悬浮窗 + 屏幕 PPT 联动 + 拍照锚定 + 锁屏听记」** AI 课堂笔记应用：边看手机上的电子课件/网课边后台录音，随时一键把屏幕上正在讲的 PPT 或黑板照片与该时刻老师原话强绑定，课后联合语音与画面生成结构化重点总结。（`v1.2.0` 全新视觉改版：渐变顶栏、大计时器圆形主按钮、彩色快捷工具卡片与空状态引导。）
+专为安卓手机打造的 **「悬浮窗 + 屏幕 PPT 联动 + 拍照锚定 + 即时小结 + 锁屏听记」** AI 课堂笔记应用：边看手机上的电子课件/网课边后台录音，随时一键把屏幕上正在讲的 PPT 或黑板照片与老师原话强绑定；听课中自动生成带时间戳的即时分段小结，课后支持原生富文本纪要、可勾选复盘清单、思维脑图缩放、本地原声倍速回放与本课 AI 助教追问改写。
 
 ---
 
 ## 直接下载 APK（Android 8.0+）
 
 - **Releases 发布页（推荐）**：https://github.com/tangq5q7kip4478-cloud/classradar-android/releases/latest
-- **直接下载安装包（v1.2.0）**：[ClassRadar-v1.2.0.apk](https://github.com/tangq5q7kip4478-cloud/classradar-android/releases/download/v1.2.0/ClassRadar-v1.2.0.apk)
+- **直接下载安装包（v1.3.0）**：[ClassRadar-v1.3.0.apk](https://github.com/tangq5q7kip4478-cloud/classradar-android/releases/download/v1.3.0/ClassRadar-v1.3.0.apk)
 
 > 无需解压，手机端下载 `.apk` 后点击即可安装（首次安装需允许「安装未知来源应用」）。
 
