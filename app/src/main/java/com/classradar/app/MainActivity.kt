@@ -135,6 +135,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val fieldSaveHandler = Handler(Looper.getMainLooper())
+    private val fieldSaveRunnable = Runnable { persistInlineFieldsIfNeeded() }
+
     private lateinit var courseTitleInput: EditText
     private lateinit var listenStatusPill: TextView
     private lateinit var metaStatsText: TextView
@@ -336,9 +339,7 @@ class MainActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         lifecycleScope.launch {
             val savedFile = withContext(Dispatchers.IO) {
-                val bmp = contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                } ?: return@withContext null
+                val bmp = decodeSampledBitmapFromUri(uri, 1600) ?: return@withContext null
                 val compressed = repo.saveBitmapAsJpeg(bmp, "gallery")
                 bmp.recycle()
                 compressed
@@ -388,9 +389,22 @@ class MainActivity : AppCompatActivity() {
         bindListeners()
         loadSettingsIntoViews()
         observeLiveState()
-        switchTab("listen")
-        switchSubTab("transcript")
+        if (savedInstanceState != null) {
+            switchTab(savedInstanceState.getString("activeTab") ?: "listen")
+            switchSubTab(savedInstanceState.getString("activeSubTab") ?: "transcript")
+            setSummaryViewMode(savedInstanceState.getString("summaryViewMode") ?: "doc")
+        } else {
+            switchTab("listen")
+            switchSubTab("transcript")
+        }
         handleIncomingIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("activeTab", activeTab)
+        outState.putString("activeSubTab", activeSubTab)
+        outState.putString("summaryViewMode", summaryViewMode)
     }
 
     private fun applyThemeMode(mode: String) {
@@ -404,7 +418,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
+        persistInlineFieldsIfNeeded()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
         releaseAudioPlayer()
         super.onDestroy()
     }
@@ -420,6 +441,32 @@ class MainActivity : AppCompatActivity() {
             i.removeExtra(EXTRA_OPEN_CAMERA)
             switchTab("listen")
             launchCameraCapture()
+        }
+    }
+
+    private fun resetTransientSessionUi(session: ClassSession) {
+        deckCardIndex = 0
+        deckCardFlipped = false
+        renderedDeckKey = ""
+        renderedAnchorsKey = ""
+        renderedChaptersKey = ""
+        transcriptSearchInput.setText("")
+        LiveState.elapsedSec.value = session.audioDurationSec
+        LiveState.liveEmphasisCount.value = session.emphasisMarksSec.size
+    }
+
+    private fun persistInlineFieldsIfNeeded() {
+        val cur = LiveState.currentSession.value
+        val hasContent = cur.segments.isNotEmpty() ||
+            cur.anchors.isNotEmpty() ||
+            cur.chapters.isNotEmpty() ||
+            cur.summary.isNotBlank() ||
+            cur.extraNotes.isNotBlank() ||
+            cur.flashcards.isNotEmpty()
+        val persisted = repo.listSessions().any { it.id == cur.id }
+        if (!hasContent && !persisted) return
+        repo.updateSessionById(cur.id, fallback = cur) { latest ->
+            latest.copy(courseTitle = cur.courseTitle, extraNotes = cur.extraNotes)
         }
     }
 
@@ -585,7 +632,10 @@ class MainActivity : AppCompatActivity() {
         audioScrubber.onScrubbingChanged = { positionMs, isDragging ->
             isUserSeekingAudio = isDragging
             if (isDragging) {
-                val durMs = mediaPlayer?.duration?.coerceAtLeast(1) ?: positionMs.coerceAtLeast(1)
+                val session = LiveState.currentSession.value
+                val estMs = (session.audioDurationSec * 1000).takeIf { it > 0 }
+                    ?: ((File(session.audioPath).length() - 44L).coerceAtLeast(0L) / 32L).toInt()
+                val durMs = mediaPlayer?.duration?.takeIf { it > 0 } ?: estMs.coerceAtLeast(1000)
                 audioTimeText.text =
                     "${CoreLogic.formatClock(positionMs / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
             }
@@ -653,6 +703,8 @@ class MainActivity : AppCompatActivity() {
                 if (isSyncingFields) return
                 val cur = LiveState.currentSession.value
                 LiveState.currentSession.value = cur.copy(courseTitle = s?.toString() ?: "")
+                fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
+                fieldSaveHandler.postDelayed(fieldSaveRunnable, 600L)
             }
         })
 
@@ -663,6 +715,8 @@ class MainActivity : AppCompatActivity() {
                 if (isSyncingFields) return
                 val cur = LiveState.currentSession.value
                 LiveState.currentSession.value = cur.copy(extraNotes = s?.toString() ?: "")
+                fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
+                fieldSaveHandler.postDelayed(fieldSaveRunnable, 600L)
             }
         })
 
@@ -731,7 +785,9 @@ class MainActivity : AppCompatActivity() {
             LiveState.latestLiveChapter.value = ""
             LiveState.activeBannerAlert.value = null
             courseTitleInput.clearFocus()
-            LiveState.currentSession.value = LiveState.createBlankSession()
+            val blank = LiveState.createBlankSession()
+            LiveState.currentSession.value = blank
+            resetTransientSessionUi(blank)
             toast("已新建空白课堂")
         }
 
@@ -1064,30 +1120,54 @@ class MainActivity : AppCompatActivity() {
             val bodyStart = ssb.length
             ssb.append(seg.text)
             val lowerText = seg.text.lowercase()
+            val keywordBg = Color.parseColor("#FDE047")
+            val highlightFg = Color.parseColor("#143934")
             for (kw in seg.hits) {
-                val idxHit = lowerText.indexOf(kw.lowercase())
-                if (idxHit >= 0) {
+                val kwLower = kw.lowercase()
+                if (kwLower.isEmpty()) continue
+                var from = 0
+                while (true) {
+                    val idxHit = lowerText.indexOf(kwLower, from)
+                    if (idxHit < 0) break
+                    val start = bodyStart + idxHit
+                    val end = (start + kw.length).coerceAtMost(ssb.length)
                     ssb.setSpan(
-                        BackgroundColorSpan(Color.parseColor("#FDE047")),
-                        bodyStart + idxHit,
-                        bodyStart + idxHit + kw.length,
+                        BackgroundColorSpan(keywordBg),
+                        start,
+                        end,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
+                    ssb.setSpan(
+                        ForegroundColorSpan(highlightFg),
+                        start,
+                        end,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    from = idxHit + kwLower.length
                 }
             }
             if (query.isNotEmpty()) {
                 val qLower = query.lowercase()
+                val queryBg = Color.parseColor("#99F6E4")
                 var from = 0
                 while (true) {
                     val hitIdx = lowerText.indexOf(qLower, from)
                     if (hitIdx < 0) break
+                    val start = bodyStart + hitIdx
+                    val end = (start + query.length).coerceAtMost(ssb.length)
                     ssb.setSpan(
-                        BackgroundColorSpan(Color.parseColor("#99F6E4")),
-                        bodyStart + hitIdx,
-                        bodyStart + hitIdx + query.length,
+                        BackgroundColorSpan(queryBg),
+                        start,
+                        end,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
-                    from = hitIdx + query.length
+                    ssb.setSpan(
+                        ForegroundColorSpan(highlightFg),
+                        start,
+                        end,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    from = hitIdx + qLower.length
                 }
             }
         }
@@ -1295,9 +1375,9 @@ class MainActivity : AppCompatActivity() {
         val answeredCount = questions.count { it.selectedIndex >= 0 }
         deckStatsText.text = "闪卡 $masteredCount/${cards.size} 已掌握 · 自测 $answeredCount/${questions.size}"
 
-        val key = "${cards.size}|${questions.size}|" +
+        val key = "${session.id}|${cards.size}|${questions.size}|" +
             cards.joinToString(",") {
-                "${if (it.mastered) 1 else 0}:${it.intervalDays}:${it.lastReviewedEpochDay}"
+                "${it.id}:${if (it.mastered) 1 else 0}:${it.intervalDays}:${it.lastReviewedEpochDay}"
             } + "|" +
             questions.joinToString(",") { it.selectedIndex.toString() } + "|" +
             deckCardIndex + "|" + deckCardFlipped
@@ -1789,7 +1869,7 @@ class MainActivity : AppCompatActivity() {
         val anchors = session.anchors
         val hasAudio = hasLocalAudio(session)
         anchorsHeaderLabel.text = "音-图-PPT 锚定时间轴（${anchors.size}）"
-        val key = "$hasAudio|" + anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
+        val key = "${session.id}|$hasAudio|" + anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
         if (key == renderedAnchorsKey) return
         renderedAnchorsKey = key
 
@@ -1923,6 +2003,8 @@ class MainActivity : AppCompatActivity() {
         ) {
             renderedAnchorsKey = ""
             renderAnchorsList(LiveState.currentSession.value)
+            renderedChaptersKey = ""
+            renderChaptersList(LiveState.currentSession.value)
             toast("已保存板书批注")
         }
     }
@@ -1974,17 +2056,18 @@ class MainActivity : AppCompatActivity() {
             toast("图片文件不存在")
             return
         }
+        val sessionId = LiveState.currentSession.value.id
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 DashScopeClient.analyzeImage(currentConfig, f.readBytes(), anchor.kind)
             }
             res.onSuccess { caption ->
                 if (caption.isNotBlank()) {
-                    val cur = LiveState.currentSession.value
-                    val updated = cur.anchors.map {
-                        if (it.id == anchor.id) it.copy(caption = caption) else it
+                    repo.updateSessionById(sessionId) { latest ->
+                        latest.copy(anchors = latest.anchors.map {
+                            if (it.id == anchor.id) it.copy(caption = caption) else it
+                        })
                     }
-                    LiveState.currentSession.value = repo.upsertSession(cur.copy(anchors = updated))
                     if (!silentWhenNoKey) toast("识图完成")
                 }
             }.onFailure { err ->
@@ -2002,6 +2085,30 @@ class MainActivity : AppCompatActivity() {
             sample *= 2
         }
         return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    private fun decodeSampledBitmapFromUri(uri: Uri, maxSide: Int = 1600): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return null
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val longest = maxOf(bounds.outWidth, bounds.outHeight)
+            var sample = 1
+            while (longest / sample > maxSide) {
+                sample *= 2
+            }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(
+                    stream,
+                    null,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun sendServiceAction(action: String) {
@@ -2482,7 +2589,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopListenService() {
         sendServiceAction(ListenForegroundService.ACTION_STOP)
-        repo.upsertSession(LiveState.currentSession.value)
+        persistInlineFieldsIfNeeded()
     }
 
     private fun appendManualSegment(text: String) {
@@ -2553,6 +2660,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         var cur = LiveState.currentSession.value
+        val sessionId = cur.id
         val transcript = cur.segments.joinToString("\n") { "[${it.timeLabel}] ${it.text}" }
         val extra = extraNotesInput.text.toString().trim()
         if (transcript.isBlank() && extra.isBlank() && cur.anchors.isEmpty()) {
@@ -2581,6 +2689,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            val recognizedCaptions = enrichedAnchors
+                .filter { it.caption.isNotBlank() }
+                .associate { it.id to it.caption }
             cur = cur.copy(anchors = enrichedAnchors, extraNotes = extra)
 
             val res = withContext(Dispatchers.IO) {
@@ -2597,14 +2708,31 @@ class MainActivity : AppCompatActivity() {
             summarizeBtn.isEnabled = true
             summarizeBtn.text = "生成课堂融合纪要"
 
+            fun mergeCaptions(latest: ClassSession): ClassSession {
+                val mergedAnchors = latest.anchors.map { anc ->
+                    val newCaption = recognizedCaptions[anc.id]
+                    if (!newCaption.isNullOrBlank() && anc.caption.isBlank()) {
+                        anc.copy(caption = newCaption)
+                    } else {
+                        anc
+                    }
+                }
+                return latest.copy(anchors = mergedAnchors)
+            }
+
             res.onSuccess { summary ->
-                val saved = repo.upsertSession(cur.copy(summary = summary))
-                LiveState.currentSession.value = saved
-                switchSubTab("summary")
-                setSummaryViewMode("doc")
+                val saved = repo.updateSessionById(sessionId, fallback = cur) { latest ->
+                    mergeCaptions(latest).copy(summary = summary, extraNotes = extra)
+                }
+                if (saved != null) {
+                    switchSubTab("summary")
+                    setSummaryViewMode("doc")
+                }
                 toast("音-图-PPT 融合纪要已生成")
             }.onFailure { err ->
-                LiveState.currentSession.value = repo.upsertSession(cur)
+                repo.updateSessionById(sessionId, fallback = cur) { latest ->
+                    mergeCaptions(latest).copy(extraNotes = extra)
+                }
                 toast("生成总结失败：${err.message}")
             }
         }
@@ -2690,6 +2818,7 @@ class MainActivity : AppCompatActivity() {
                         "✨ [${it.timeRangeLabel}] ${it.title}"
                     }.orEmpty()
                     LiveState.currentSession.value = session
+                    resetTransientSessionUi(session)
                     switchTab("listen")
                     toast("已加载「${session.courseTitle}」")
                 }
@@ -2704,9 +2833,26 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.red))
                 setOnClickListener {
-                    repo.deleteSession(session.id)
-                    renderArchiveList()
-                    toast("已删除归档")
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("删除课堂归档")
+                        .setMessage("删除「${session.courseTitle}」？将同时移除该课笔记与私有录音（Download/ClassRadar 备份不受影响）")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("删除") { _, _ ->
+                            val isCurrent = LiveState.currentSession.value.id == session.id
+                            if (isCurrent) {
+                                if (LiveState.isListening.value) stopListenService()
+                                releaseAudioPlayer()
+                            }
+                            repo.deleteSession(session.id)
+                            if (isCurrent) {
+                                val blank = LiveState.createBlankSession()
+                                LiveState.currentSession.value = blank
+                                resetTransientSessionUi(blank)
+                            }
+                            renderArchiveList()
+                            toast("已删除归档")
+                        }
+                        .show()
                 }
             }
             btnRow.addView(openBtn)

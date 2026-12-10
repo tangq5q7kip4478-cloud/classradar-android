@@ -107,6 +107,10 @@ object BoardAnnotateDialog {
         val clearBtn = pillButton("清空", card, ink) { canvasView.clearStrokes() }
         val saveBtn = pillButton("保存", primary, onPrimary) {}
         saveBtn.setOnClickListener {
+            if (!canvasView.hasChanges()) {
+                dialog.dismiss()
+                return@setOnClickListener
+            }
             val rendered = canvasView.renderAnnotatedBitmap()
             if (rendered == null) {
                 Toast.makeText(context, "暂无可保存的批注", Toast.LENGTH_SHORT).show()

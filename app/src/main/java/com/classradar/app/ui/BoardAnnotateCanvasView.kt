@@ -237,7 +237,7 @@ class BoardAnnotateCanvasView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 if (event.pointerCount - 1 < 2) {
-                    multiTouch = false
+                    multiTouch = true
                     val remaining = if (event.actionIndex == 0) 1 else 0
                     if (remaining < event.pointerCount) {
                         lastFocusX = event.getX(remaining)
@@ -263,12 +263,19 @@ class BoardAnnotateCanvasView @JvmOverloads constructor(
             ToolMode.BLUE_PEN -> 0xFF2563EB.toInt()
             ToolMode.PAN -> return
         }
-        val width = when (toolMode) {
+        val baseWidth = when (toolMode) {
             ToolMode.HIGHLIGHT -> 18f
             ToolMode.RED_PEN -> 5.5f
             ToolMode.BLUE_PEN -> 4.5f
             ToolMode.PAN -> return
         }
+        val src = bitmap
+        val scaleRef = if (src != null) {
+            (maxOf(src.width, src.height) / 1000f).coerceAtLeast(0.6f)
+        } else {
+            1f
+        }
+        val width = (baseWidth * scaleRef).coerceAtLeast(2f)
         activeStroke = Stroke(mutableListOf(toImagePoint(x, y)), color, width)
         invalidate()
     }

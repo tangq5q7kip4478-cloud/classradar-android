@@ -164,12 +164,17 @@ class AppRepository(context: Context) {
         }
         val arr = JSONArray()
         all.forEach { arr.put(sessionToJson(it)) }
+        val countsObj = JSONObject()
+        loadDailyReviewCounts().forEach { (day, count) ->
+            countsObj.put(day.toString(), count)
+        }
         val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         return JSONObject()
             .put("app", "ClassRadar")
             .put("schemaVersion", 1)
             .put("exportedAt", isoFmt.format(Date()))
             .put("sessions", arr)
+            .put("dailyReviewCounts", countsObj)
             .toString(2)
     }
 
@@ -180,10 +185,22 @@ class AppRepository(context: Context) {
         }
         return try {
             val trimmed = rawJson.trim()
+            var incomingCounts: Map<Long, Int>? = null
             val arr = when {
                 trimmed.startsWith("[") -> JSONArray(trimmed)
                 trimmed.startsWith('\u007B') -> {
                     val root = JSONObject(trimmed)
+                    root.optJSONObject("dailyReviewCounts")?.let { countsObj ->
+                        val parsed = LinkedHashMap<Long, Int>()
+                        val keys = countsObj.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            val day = key.toLongOrNull() ?: continue
+                            val value = countsObj.optInt(key, 0)
+                            if (value > 0) parsed[day] = value
+                        }
+                        incomingCounts = parsed
+                    }
                     root.optJSONArray("sessions")
                         ?: return Result.failure(IllegalArgumentException("备份文件缺少 sessions 字段"))
                 }
@@ -202,6 +219,10 @@ class AppRepository(context: Context) {
             }
             val result = CoreLogic.mergeSessions(listSessions(), incoming)
             writeSessions(result.merged)
+            incomingCounts?.let { counts ->
+                val mergedCounts = CoreLogic.mergeDailyReviewCounts(loadDailyReviewCounts(), counts)
+                saveDailyReviewCounts(mergedCounts)
+            }
             Result.success(result)
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("备份文件解析失败：${e.message}"))
@@ -303,13 +324,63 @@ class AppRepository(context: Context) {
         return updated
     }
 
+    /**
+     * Atomically update a persisted session by id. Resolves the freshest persisted copy,
+     * falls back to [fallback] or the current live session, then re-saves via [upsertSession]
+     * so [ClassSession.updatedAt] is refreshed.
+     */
+    @Synchronized
+    fun updateSessionById(
+        sessionId: String,
+        fallback: ClassSession? = null,
+        transform: (ClassSession) -> ClassSession
+    ): ClassSession? {
+        val base = listSessions().firstOrNull { it.id == sessionId }
+            ?: fallback?.takeIf { it.id == sessionId }
+            ?: LiveState.currentSession.value.takeIf { it.id == sessionId }
+            ?: return null
+        val saved = upsertSession(transform(base))
+        if (LiveState.currentSession.value.id == sessionId) {
+            LiveState.currentSession.value = saved
+        }
+        return saved
+    }
+
     @Synchronized
     fun deleteSession(id: String) {
         val all = listSessions()
-        all.firstOrNull { it.id == id }?.audioPath?.takeIf { it.isNotBlank() }?.let { path ->
+        val target = all.firstOrNull { it.id == id }
+        target?.audioPath?.takeIf { it.isNotBlank() }?.let { path ->
             try {
                 File(path).delete()
             } catch (_: Exception) {
+            }
+        }
+        if (target != null) {
+            val capturesRoot = try {
+                capturesDir().canonicalFile
+            } catch (_: Exception) {
+                null
+            }
+            if (capturesRoot != null) {
+                val rootPrefix = capturesRoot.path + File.separator
+                target.anchors.forEach { anchor ->
+                    val imagePath = anchor.imagePath
+                    if (imagePath.isNotBlank()) {
+                        try {
+                            val file = File(imagePath)
+                            if (file.exists()) {
+                                val canonical = file.canonicalFile
+                                if (canonical.path == capturesRoot.path ||
+                                    canonical.path.startsWith(rootPrefix)
+                                ) {
+                                    file.delete()
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             }
         }
         val next = all.filter { it.id != id }
@@ -319,7 +390,13 @@ class AppRepository(context: Context) {
     private fun writeSessions(list: List<ClassSession>) {
         val arr = JSONArray()
         list.forEach { arr.put(sessionToJson(it)) }
-        sessionsFile.writeText(arr.toString(), Charsets.UTF_8)
+        val payload = arr.toString()
+        val tmp = File(sessionsFile.parentFile, "sessions.json.tmp")
+        tmp.writeText(payload, Charsets.UTF_8)
+        if (!tmp.renameTo(sessionsFile)) {
+            tmp.copyTo(sessionsFile, overwrite = true)
+            tmp.delete()
+        }
     }
 
     private fun sessionToJson(s: ClassSession): JSONObject {
@@ -640,20 +717,23 @@ class AppRepository(context: Context) {
         return counts
     }
 
+    private fun saveDailyReviewCounts(counts: Map<Long, Int>) {
+        val obj = JSONObject()
+        counts.forEach { (day, value) -> obj.put(day.toString(), value) }
+        prefs.edit().putString("daily_review_counts_json", obj.toString()).apply()
+    }
+
     @Synchronized
     fun updateFlashcardInSession(sessionId: String, updatedCard: Flashcard): ClassSession? {
-        val all = listSessions()
-        val index = all.indexOfFirst { it.id == sessionId }
-        if (index < 0) return null
-        val session = all[index]
-        val cardIndex = session.flashcards.indexOfFirst { it.id == updatedCard.id }
-        if (cardIndex < 0) return null
-        val newCards = session.flashcards.toMutableList()
-        newCards[cardIndex] = updatedCard
-        val updated = session.copy(flashcards = newCards)
-        val next = all.toMutableList()
-        next[index] = updated
-        writeSessions(next)
-        return updated
+        return updateSessionById(sessionId) { session ->
+            val cardIndex = session.flashcards.indexOfFirst { it.id == updatedCard.id }
+            if (cardIndex < 0) {
+                session
+            } else {
+                val newCards = session.flashcards.toMutableList()
+                newCards[cardIndex] = updatedCard
+                session.copy(flashcards = newCards)
+            }
+        }
     }
 }

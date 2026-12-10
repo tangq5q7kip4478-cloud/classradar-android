@@ -450,6 +450,8 @@ object DailyReviewDialog {
         }
 
         cardView.setOnClickListener { flipCard() }
+        cardInner.isClickable = true
+        cardInner.setOnClickListener { flipCard() }
         showAnswerBtn.setOnClickListener { flipCard() }
         ratingButtons[0].setOnClickListener {
             rate(SpacedRepetitionEngine.QUALITY_AGAIN)

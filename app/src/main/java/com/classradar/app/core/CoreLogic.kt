@@ -201,6 +201,25 @@ object CoreLogic {
         return BackupMergeResult(merged = merged, added = added, updated = updated)
     }
 
+    /**
+     * Merge two epochDay -> reviewCount maps without losing either side's history.
+     * For the same day keep the larger count, and drop non-positive entries.
+     */
+    fun mergeDailyReviewCounts(
+        existing: Map<Long, Int>,
+        incoming: Map<Long, Int>
+    ): Map<Long, Int> {
+        val days = LinkedHashSet<Long>()
+        days.addAll(existing.keys)
+        days.addAll(incoming.keys)
+        val merged = LinkedHashMap<Long, Int>()
+        for (day in days.sorted()) {
+            val value = maxOf(existing[day] ?: 0, incoming[day] ?: 0)
+            if (value > 0) merged[day] = value
+        }
+        return merged
+    }
+
     fun parseKeywords(raw: String): List<String> {
         val parts = raw.split(Regex("[\\s,，、;；\\r\\n]+"))
         val seen = HashSet<String>()

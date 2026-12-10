@@ -77,7 +77,9 @@ class ListenForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioRecord: AudioRecord? = null
+    @Volatile
     private var recordThread: Thread? = null
+    @Volatile
     private var asrExecutor: ExecutorService? = null
     private var visionExecutor: ExecutorService? = null
     private var chapterExecutor: ExecutorService? = null
@@ -148,7 +150,12 @@ class ListenForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopListening()
-                if (mediaProjection == null && overlayController?.isShowing != true) {
+                if (mediaProjection != null) {
+                    startForegroundWithTypes(includeMic = false, includeProjection = true)
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+                if (recordThread == null && mediaProjection == null && overlayController?.isShowing != true) {
                     stopSelf()
                 }
             }
@@ -251,12 +258,15 @@ class ListenForegroundService : Service() {
             return
         }
 
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClassRadar:ListenWakeLock").apply {
             acquire(3 * 60 * 60 * 1000L)
         }
 
-        asrExecutor = Executors.newSingleThreadExecutor()
+        val localAsrExec = Executors.newSingleThreadExecutor()
+        asrExecutor = localAsrExec
         val cur = LiveState.currentSession.value
         val audioFile = repo.audioFileForSession(cur.id)
         val existingSec = if (audioFile.exists() && audioFile.length() > 44L) {
@@ -289,7 +299,7 @@ class ListenForegroundService : Service() {
             context = this,
             onShakeBlindMark = {
                 mainHandler.post {
-                    markConfusedMomentAnchor()
+                    markConfusedMomentAnchor(vibrate = false)
                     triggerShakeVibrate()
                     LiveState.toastMessage.value =
                         "📳 摇一摇已盲标不懂（${CoreLogic.formatClock(currentElapsedSec())}）"
@@ -310,7 +320,10 @@ class ListenForegroundService : Service() {
 
         mainHandler.removeCallbacks(tickerRunnable)
         mainHandler.post(tickerRunnable)
-        recordThread = Thread({ captureLoop(audioFile) }, "ClassRadar-AudioCapture").apply { start() }
+        recordThread = Thread(
+            { captureLoop(audioFile, updatedCur.id, localAsrExec) },
+            "ClassRadar-AudioCapture"
+        ).apply { start() }
     }
 
     private fun showOverlayInternal() {
@@ -499,27 +512,27 @@ class ListenForegroundService : Service() {
 
         val timeSec = currentElapsedSec()
         val label = CoreLogic.formatClock(timeSec)
-        val cur = LiveState.currentSession.value
-        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        val sessionId = LiveState.currentSession.value.id
         val anchor = VisualAnchor(
             id = "anc-${System.currentTimeMillis()}",
             timeSec = timeSec,
             timeLabel = label,
             kind = "key_mark",
             caption = "重点时刻标记",
-            linkedTranscript = linked
+            linkedTranscript = ""
         )
-        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
-        LiveState.currentSession.value = saved
+        repo.updateSessionById(sessionId) { latest ->
+            val linked = CoreLogic.findSurroundingTranscript(latest.segments, timeSec)
+            latest.copy(anchors = listOf(anchor.copy(linkedTranscript = linked)) + latest.anchors)
+        }
         LiveState.latestCaption.value = "🔖 已标记重点时刻 @ $label"
         triggerShortVibrate()
     }
 
-    private fun markConfusedMomentAnchor() {
+    private fun markConfusedMomentAnchor(vibrate: Boolean = true) {
         val timeSec = currentElapsedSec()
         val label = CoreLogic.formatClock(timeSec)
-        val cur = LiveState.currentSession.value
-        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        val sessionId = LiveState.currentSession.value.id
 
         val snapshot = if (mediaProjection != null) {
             synchronized(frameLock) {
@@ -548,20 +561,21 @@ class ListenForegroundService : Service() {
             kind = "confused_mark",
             imagePath = imagePath,
             caption = "没听懂 · 待课后重点拆解",
-            linkedTranscript = linked
+            linkedTranscript = ""
         )
-        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
-        LiveState.currentSession.value = saved
+        repo.updateSessionById(sessionId) { latest ->
+            val linked = CoreLogic.findSurroundingTranscript(latest.segments, timeSec)
+            latest.copy(anchors = listOf(anchor.copy(linkedTranscript = linked)) + latest.anchors)
+        }
         LiveState.latestCaption.value = "❓ 已标记不懂时刻 @ $label"
-        triggerShortVibrate()
+        if (vibrate) triggerShortVibrate()
     }
 
     private fun saveBitmapAsAnchor(bitmap: Bitmap, kind: String, feedbackPrefix: String) {
         val file = repo.saveBitmapAsJpeg(bitmap, kind)
         val timeSec = currentElapsedSec()
         val label = CoreLogic.formatClock(timeSec)
-        val cur = LiveState.currentSession.value
-        val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
+        val targetSessionId = LiveState.currentSession.value.id
         val anchor = VisualAnchor(
             id = "anc-${System.currentTimeMillis()}",
             timeSec = timeSec,
@@ -569,17 +583,20 @@ class ListenForegroundService : Service() {
             kind = kind,
             imagePath = file.absolutePath,
             caption = "",
-            linkedTranscript = linked
+            linkedTranscript = ""
         )
-        val saved = repo.upsertSession(cur.copy(anchors = listOf(anchor) + cur.anchors))
-        LiveState.currentSession.value = saved
+        repo.updateSessionById(targetSessionId) { latest ->
+            val linked = CoreLogic.findSurroundingTranscript(latest.segments, timeSec)
+            latest.copy(anchors = listOf(anchor.copy(linkedTranscript = linked)) + latest.anchors)
+        }
         LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label（正在识图...）"
         triggerShortVibrate()
 
-        analyzeAnchorInBackground(anchor.id, file, kind, label, feedbackPrefix)
+        analyzeAnchorInBackground(targetSessionId, anchor.id, file, kind, label, feedbackPrefix)
     }
 
     private fun analyzeAnchorInBackground(
+        sessionId: String,
         anchorId: String,
         imageFile: File,
         kind: String,
@@ -598,12 +615,12 @@ class ListenForegroundService : Service() {
             val res = DashScopeClient.analyzeImage(cfg, bytes, kind)
             res.onSuccess { caption ->
                 if (caption.isNotBlank()) {
-                    val cur = LiveState.currentSession.value
-                    val updatedAnchors = cur.anchors.map {
-                        if (it.id == anchorId) it.copy(caption = caption) else it
+                    repo.updateSessionById(sessionId) { latest ->
+                        val updatedAnchors = latest.anchors.map {
+                            if (it.id == anchorId) it.copy(caption = caption) else it
+                        }
+                        latest.copy(anchors = updatedAnchors)
                     }
-                    val saved = repo.upsertSession(cur.copy(anchors = updatedAnchors))
-                    LiveState.currentSession.value = saved
                     LiveState.latestCaption.value = "✓ $feedbackPrefix @ $label：${caption.take(40)}"
                     maybeTriggerLiveChapter(force = false)
                 }
@@ -634,7 +651,8 @@ class ListenForegroundService : Service() {
         return maxOf(cur.audioDurationSec, cur.segments.lastOrNull()?.timeSec ?: 0)
     }
 
-    private fun captureLoop(audioFile: File) {
+    private fun captureLoop(audioFile: File, sessionId: String, asrExec: ExecutorService) {
+        val selfThread = Thread.currentThread()
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -651,6 +669,9 @@ class ListenForegroundService : Service() {
             )
         } catch (e: Exception) {
             LiveState.toastMessage.value = "打开麦克风失败：${e.message}"
+            asrExec.shutdown()
+            if (asrExecutor === asrExec) asrExecutor = null
+            if (recordThread === selfThread) recordThread = null
             stopListening()
             return
         }
@@ -658,16 +679,19 @@ class ListenForegroundService : Service() {
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
             LiveState.toastMessage.value = "麦克风初始化失败"
+            asrExec.shutdown()
+            if (asrExecutor === asrExec) asrExecutor = null
+            if (recordThread === selfThread) recordThread = null
             stopListening()
             return
         }
 
         audioRecord = recorder
-        val sessionId = LiveState.currentSession.value.id
         val wavWriter = WavStreamWriter(audioFile, SAMPLE_RATE)
         val readBuf = ShortArray(1600)
-        val cfgInitial = repo.loadConfig()
-        var chunkCapacity = cfgInitial.chunkSec * SAMPLE_RATE
+        var cfg = repo.loadConfig()
+        var lastCfgRefreshMs = System.currentTimeMillis()
+        var chunkCapacity = cfg.chunkSec * SAMPLE_RATE
         var chunkPcm = ShortArray(chunkCapacity)
         var chunkLen = 0
         var peakRms = 0.0
@@ -684,10 +708,10 @@ class ListenForegroundService : Service() {
                 if (rms > peakRms) peakRms = rms
                 LiveState.micLevel.value = (rms * 420.0).roundToInt().coerceIn(0, 100)
 
+                val now = System.currentTimeMillis()
                 val rhythm = rhythmEngine
                 if (rhythm != null) {
                     val frame = rhythm.analyzePcm16(readBuf, n, currentElapsedSec())
-                    val now = System.currentTimeMillis()
                     if (frame.isEmphasisSpike || now - lastRhythmUiMs >= 180L) {
                         lastRhythmUiMs = now
                         LiveState.liveDb.value = frame.db.roundToInt()
@@ -697,7 +721,10 @@ class ListenForegroundService : Service() {
                     persistRhythmSnapshot(sessionId)
                 }
 
-                val cfg = repo.loadConfig()
+                if (now - lastCfgRefreshMs >= 4000L) {
+                    cfg = repo.loadConfig()
+                    lastCfgRefreshMs = now
+                }
                 val desiredCapacity = cfg.chunkSec * SAMPLE_RATE
                 if (chunkLen == 0 && desiredCapacity != chunkCapacity) {
                     chunkCapacity = desiredCapacity
@@ -711,7 +738,7 @@ class ListenForegroundService : Service() {
                 }
 
                 if (chunkLen >= chunkCapacity) {
-                    flushChunk(chunkPcm, chunkLen, peakRms, chunkStartSec, cfg.vadThreshold)
+                    flushChunk(chunkPcm, chunkLen, peakRms, chunkStartSec, cfg.vadThreshold, sessionId, asrExec)
                     chunkLen = 0
                     peakRms = 0.0
                     chunkStartSec = baseElapsedSec + ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
@@ -719,8 +746,7 @@ class ListenForegroundService : Service() {
             }
 
             if (chunkLen >= (SAMPLE_RATE * 3) / 2) {
-                val cfg = repo.loadConfig()
-                flushChunk(chunkPcm, chunkLen, peakRms, chunkStartSec, cfg.vadThreshold)
+                flushChunk(chunkPcm, chunkLen, peakRms, chunkStartSec, cfg.vadThreshold, sessionId, asrExec)
             }
         } finally {
             try {
@@ -735,13 +761,23 @@ class ListenForegroundService : Service() {
             }
             wavWriter.close()
             val finalDur = wavWriter.durationSec()
-            val cur = LiveState.currentSession.value
-            if (cur.audioPath == audioFile.absolutePath && finalDur > 0) {
-                val saved = repo.upsertSession(cur.copy(audioDurationSec = finalDur))
-                LiveState.currentSession.value = saved
-                val exported = repo.exportAudioToPublicDownloads(audioFile, saved.courseTitle, saved.id)
-                exported.onSuccess { dest ->
-                    LiveState.statusText.value = "已停止收音 · 录音已留存 $dest"
+            if (finalDur > 0) {
+                val saved = repo.updateSessionById(sessionId) { latest ->
+                    latest.copy(audioDurationSec = finalDur)
+                }
+                if (saved != null) {
+                    val exported = repo.exportAudioToPublicDownloads(audioFile, saved.courseTitle, saved.id)
+                    exported.onSuccess { dest ->
+                        LiveState.statusText.value = "已停止收音 · 录音已留存 $dest"
+                    }
+                }
+            }
+            asrExec.shutdown()
+            if (asrExecutor === asrExec) asrExecutor = null
+            mainHandler.post {
+                if (recordThread === selfThread) recordThread = null
+                if (!running && mediaProjection == null && overlayController?.isShowing != true) {
+                    stopSelf()
                 }
             }
         }
@@ -752,7 +788,9 @@ class ListenForegroundService : Service() {
         length: Int,
         peakRms: Double,
         timeSec: Int,
-        vadThreshold: Double
+        vadThreshold: Double,
+        sessionId: String,
+        exec: ExecutorService
     ) {
         if (peakRms < vadThreshold) {
             LiveState.skippedSilenceCount.value += 1
@@ -761,32 +799,35 @@ class ListenForegroundService : Service() {
         }
 
         val wavBytes = CoreLogic.encodePcm16ToWav(pcm, length, SAMPLE_RATE)
-        val exec = asrExecutor ?: return
         LiveState.pendingChunks.value += 1
 
-        exec.execute {
-            try {
-                val cfg = repo.loadConfig()
-                LiveState.statusText.value = "正在转写语音片段（队列 ${LiveState.pendingChunks.value}）..."
-                val res = DashScopeClient.transcribeAudio(cfg, wavBytes, "audio/wav")
-                res.onSuccess { text ->
-                    if (text.isNotBlank()) {
-                        appendSegmentAndCheckAlert(text, timeSec)
+        try {
+            exec.execute {
+                try {
+                    val cfg = repo.loadConfig()
+                    LiveState.statusText.value = "正在转写语音片段（队列 ${LiveState.pendingChunks.value}）..."
+                    val res = DashScopeClient.transcribeAudio(cfg, wavBytes, "audio/wav")
+                    res.onSuccess { text ->
+                        if (text.isNotBlank()) {
+                            appendSegmentAndCheckAlert(text, timeSec, sessionId)
+                        }
+                    }.onFailure { err ->
+                        LiveState.toastMessage.value = "转写失败：${err.message}"
+                        LiveState.statusText.value = "转写异常：${err.message}"
                     }
-                }.onFailure { err ->
-                    LiveState.toastMessage.value = "转写失败：${err.message}"
-                    LiveState.statusText.value = "转写异常：${err.message}"
-                }
-            } finally {
-                LiveState.pendingChunks.value = (LiveState.pendingChunks.value - 1).coerceAtLeast(0)
-                if (LiveState.pendingChunks.value == 0 && running) {
-                    LiveState.statusText.value = "锁屏监听中 · 静音段自动跳过"
+                } finally {
+                    LiveState.pendingChunks.value = (LiveState.pendingChunks.value - 1).coerceAtLeast(0)
+                    if (LiveState.pendingChunks.value == 0 && running) {
+                        LiveState.statusText.value = "锁屏监听中 · 静音段自动跳过"
+                    }
                 }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            LiveState.pendingChunks.value = (LiveState.pendingChunks.value - 1).coerceAtLeast(0)
         }
     }
 
-    private fun appendSegmentAndCheckAlert(text: String, timeSec: Int) {
+    private fun appendSegmentAndCheckAlert(text: String, timeSec: Int, sessionId: String) {
         val cfg = repo.loadConfig()
         val timeLabel = CoreLogic.formatClock(timeSec)
         val hits = CoreLogic.matchKeywords(text, cfg.keywords)
@@ -800,34 +841,34 @@ class ListenForegroundService : Service() {
 
         LiveState.latestCaption.value = "[$timeLabel] $text"
 
-        val cur = LiveState.currentSession.value
-        val nextSegs = cur.segments + seg
-        val nextAnchors = cur.anchors.map { anc ->
-            if (kotlin.math.abs(timeSec - anc.timeSec) <= 35) {
-                anc.copy(linkedTranscript = CoreLogic.findSurroundingTranscript(nextSegs, anc.timeSec))
-            } else {
-                anc
+        repo.updateSessionById(sessionId) { latest ->
+            val nextSegs = latest.segments + seg
+            val nextAnchors = latest.anchors.map { anc ->
+                if (kotlin.math.abs(timeSec - anc.timeSec) <= 35) {
+                    anc.copy(linkedTranscript = CoreLogic.findSurroundingTranscript(nextSegs, anc.timeSec))
+                } else {
+                    anc
+                }
             }
-        }
 
-        val nextAlerts = if (hits.isNotEmpty()) {
-            val recent = nextSegs.takeLast(2).joinToString(" ") { it.text }.takeLast(140)
-            val alert = AlertHit(
-                id = "alt-${System.currentTimeMillis()}",
-                timeSec = timeSec,
-                timeLabel = timeLabel,
-                keywords = hits,
-                snippet = recent
-            )
-            LiveState.activeBannerAlert.value = alert
-            triggerSystemAlert(hits, recent, cfg.vibrate)
-            listOf(alert) + cur.alerts
-        } else {
-            cur.alerts
-        }
+            val nextAlerts = if (hits.isNotEmpty()) {
+                val recent = nextSegs.takeLast(2).joinToString(" ") { it.text }.takeLast(140)
+                val alert = AlertHit(
+                    id = "alt-${System.currentTimeMillis()}",
+                    timeSec = timeSec,
+                    timeLabel = timeLabel,
+                    keywords = hits,
+                    snippet = recent
+                )
+                LiveState.activeBannerAlert.value = alert
+                triggerSystemAlert(hits, recent, cfg.vibrate)
+                listOf(alert) + latest.alerts
+            } else {
+                latest.alerts
+            }
 
-        val saved = repo.upsertSession(cur.copy(segments = nextSegs, alerts = nextAlerts, anchors = nextAnchors))
-        LiveState.currentSession.value = saved
+            latest.copy(segments = nextSegs, alerts = nextAlerts, anchors = nextAnchors)
+        }
         maybeTriggerLiveChapter(force = false)
     }
 
@@ -851,8 +892,7 @@ class ListenForegroundService : Service() {
             ?: lastEndSec.coerceAtLeast(0)
         val endSec = maxOf(
             pendingSegs.lastOrNull()?.timeSec ?: startSec,
-            pendingAnchors.maxOfOrNull { it.timeSec } ?: startSec,
-            currentElapsedSec()
+            pendingAnchors.maxOfOrNull { it.timeSec } ?: startSec
         )
         val spanSec = (endSec - startSec).coerceAtLeast(0)
         val intervalSec = cfg.liveSummaryIntervalMin.coerceIn(1, 15) * 60
@@ -897,10 +937,10 @@ class ListenForegroundService : Service() {
                 res.onSuccess { raw ->
                     val chapter = CoreLogic.parseLiveChapterResponse(raw, startSec, endSec, anchorIds)
                     if (chapter != null) {
-                        val latest = LiveState.currentSession.value
-                        if (latest.id == sessionId) {
-                            val saved = repo.upsertSession(latest.copy(chapters = latest.chapters + chapter))
-                            LiveState.currentSession.value = saved
+                        val saved = repo.updateSessionById(sessionId) { latest ->
+                            latest.copy(chapters = latest.chapters + chapter)
+                        }
+                        if (saved != null) {
                             val summaryLine = "✨ [${chapter.timeRangeLabel}] ${chapter.title}" +
                                 (chapter.bullets.firstOrNull()?.let { " · $it" } ?: "")
                             LiveState.latestLiveChapter.value = summaryLine
@@ -933,11 +973,8 @@ class ListenForegroundService : Service() {
             ?: return
         if (latest.energyTimeline == energy && latest.emphasisMarksSec == emphasis) return
 
-        val saved = repo.upsertSession(
-            latest.copy(energyTimeline = energy, emphasisMarksSec = emphasis)
-        )
-        if (LiveState.currentSession.value.id == sessionId) {
-            LiveState.currentSession.value = saved
+        repo.updateSessionById(sessionId) { current ->
+            current.copy(energyTimeline = energy, emphasisMarksSec = emphasis)
         }
     }
 
@@ -1056,6 +1093,7 @@ class ListenForegroundService : Service() {
     }
 
     private fun stopListening() {
+        val wasRunning = running
         running = false
         sensorController?.stop()
         sensorController = null
@@ -1065,18 +1103,11 @@ class ListenForegroundService : Service() {
         LiveState.isListening.value = false
         LiveState.micLevel.value = 0
         LiveState.statusText.value = "已停止收音"
-        try {
-            recordThread?.join(800)
-        } catch (_: Exception) {
-        }
-        recordThread = null
-        asrExecutor?.shutdown()
-        asrExecutor = null
         wakeLock?.let {
             if (it.isHeld) it.release()
         }
         wakeLock = null
-        if (repo.loadConfig().liveSummaryEnabled) {
+        if (wasRunning && repo.loadConfig().liveSummaryEnabled) {
             maybeTriggerLiveChapter(force = true, minTailChars = 120)
         }
     }
