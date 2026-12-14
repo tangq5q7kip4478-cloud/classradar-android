@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -51,6 +52,15 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private val loopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        textSize = dpF(11f)
+        strokeWidth = dpF(2f)
+    }
+    private var loopStart: Int? = null
+    private var loopEnd: Int? = null
+    private var loopEnabled = false
 
     private val levels = FloatArray(BAR_COUNT)
     private var pins: List<MarkerPin> = emptyList()
@@ -80,6 +90,13 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
             this.positionMs = clamped
             invalidate()
         }
+    }
+
+    fun setLoopRange(startMs: Int?, endMs: Int?, enabled: Boolean) {
+        loopStart = startMs
+        loopEnd = endMs
+        loopEnabled = enabled
+        invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -174,7 +191,35 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
             dotPaint.color = braunWindowBg
             canvas.drawCircle(cursorX, trackY, dpF(5f), dotPaint)
             dotPaint.style = Paint.Style.FILL
+            drawLoop(canvas, padH, contentW, barsTop, barsBottom)
         }
+    }
+
+    private fun drawLoop(canvas: Canvas, left: Float, span: Float, top: Float, bottom: Float) {
+        if (durationMs <= 0 || (loopStart == null && loopEnd == null)) return
+        fun position(ms: Int) = left + span * (ms.toFloat() / durationMs).coerceIn(0f, 1f)
+        val a = loopStart?.let { position(it) }
+        val b = loopEnd?.let { position(it) }
+        val color = if (isBraun) UiStyle.BRAUN_YELLOW else playedColor
+        if (a != null && b != null) {
+            loopPaint.color = color
+            loopPaint.alpha = if (loopEnabled) 64 else 24
+            canvas.drawRect(minOf(a, b), top, maxOf(a, b), bottom, loopPaint)
+        }
+        fun drawMark(x: Float, label: String, centerY: Float) {
+            loopPaint.color = color
+            if (!loopEnabled) loopPaint.alpha = 175
+            canvas.drawLine(x, top, x, bottom, loopPaint)
+            rect.set(x - dpF(11f), centerY - dpF(8f), x + dpF(11f), centerY + dpF(8f))
+            val radius = dpF(if (isBraun) 4f else 8f)
+            canvas.drawRoundRect(rect, radius, radius, loopPaint)
+            loopPaint.color = if (isBraun) UiStyle.BRAUN_INK else surfaceColor
+            canvas.drawText(label, x, centerY - (loopPaint.ascent() + loopPaint.descent()) / 2, loopPaint)
+        }
+        // On a long recording the endpoints can project to the same pixel.
+        val crowded = a != null && b != null && b - a < dpF(24f)
+        if (a != null) drawMark(a, "A", if (crowded) top + dpF(7f) else bottom - dpF(1f))
+        if (b != null) drawMark(b, "B", bottom - dpF(1f))
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

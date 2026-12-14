@@ -94,7 +94,7 @@ object DashScopeClient {
     data class KernelReadResult(val kernel: List<Int>?, val rawReply: String)
 
     fun analyzeImage(config: AppConfig, jpegBytes: ByteArray, kind: String): Result<String> {
-        val hint = if (kind == "screen_ppt") {
+        val hint = if (kind == "screen_ppt" || kind == "pdf_page") {
             "这是学生正在观看的课件 PPT 截图。请提取页面标题、核心知识点、关键术语与公式，输出简洁要点（不超过 120 字）。"
         } else {
             "这是课堂板书或课件照片。请识别并整理其中的标题、关键术语、结论与数学公式，输出简洁要点（不超过 120 字）。"
@@ -157,12 +157,16 @@ object DashScopeClient {
         extraNotes: String,
         anchors: List<VisualAnchor> = emptyList(),
         template: String = CoreLogic.TEMPLATE_EXAM,
-        chapters: List<LiveChapter> = emptyList()
+        chapters: List<LiveChapter> = emptyList(),
+        pdfTitle: String = "",
+        pdfPageCount: Int = 0
     ): Result<String> {
         if (config.apiKey.isBlank()) {
             return Result.failure(IllegalArgumentException("请先到「设置」页配置阿里云 API Key"))
         }
-        val (sys, usr) = CoreLogic.buildSummaryPrompt(courseTitle, transcript, extraNotes, anchors, template, chapters)
+        val (sys, usr) = CoreLogic.buildSummaryPrompt(
+            courseTitle, transcript, extraNotes, anchors, template, chapters, pdfTitle, pdfPageCount
+        )
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", sys))
             .put(JSONObject().put("role", "user").put("content", usr))

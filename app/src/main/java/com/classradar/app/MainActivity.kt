@@ -12,8 +12,11 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -22,9 +25,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.Editable
 import android.text.Spannable
@@ -56,6 +61,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.lifecycleScope
 import com.classradar.app.ui.UiStyle
+import com.classradar.app.core.AudioLoopEngine
+import com.classradar.app.core.AudioLoopEngine.LoopRange
 import com.classradar.app.core.ClassroomTopics
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
@@ -66,26 +73,37 @@ import com.classradar.app.core.CoreLogic.QaMessage
 import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
 import com.classradar.app.core.NoteFormatter
+import com.classradar.app.core.PdfSlideSyncEngine
 import com.classradar.app.core.SpacedRepetitionEngine
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
+import com.classradar.app.data.PdfFiles
 import com.classradar.app.net.DashScopeClient
 import com.classradar.app.service.ListenForegroundService
 import com.classradar.app.ui.AudioTimelineScrubberView
 import com.classradar.app.ui.BoardAnnotateDialog
+import com.classradar.app.ui.BoardScannerDialog
 import com.classradar.app.ui.DailyReviewDialog
 import com.classradar.app.ui.LiveWaveformView
 import com.classradar.app.ui.MarkdownNoteRenderer
 import com.classradar.app.ui.MindMapView
+import com.classradar.app.ui.PdfCoursewareDialog
 import com.classradar.app.ui.StudyHeatmapView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.LocalDate
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
@@ -105,6 +123,9 @@ class MainActivity : AppCompatActivity() {
     private var renderedDeckKey = ""
     private var isSyncingFields = false
     private var pendingCameraFile: File? = null
+    private var boardScanner: BoardScannerDialog? = null
+    private var pdfDialog: PdfCoursewareDialog? = null
+    private var importingPdf = false
     private var renderedAnchorsKey = ""
     private var renderedChaptersKey = ""
     private var renderedSummaryKey = ""
@@ -115,6 +136,10 @@ class MainActivity : AppCompatActivity() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var loadedAudioPath = ""
+    private var loadedAudioSessionId = ""
+    private var audioLoop: LoopRange? = null
+    private var draftA: Int? = null
+    private var draftB: Int? = null
     private var audioSpeedIdx = 0
     private val audioSpeeds = floatArrayOf(1.0f, 1.25f, 1.5f, 2.0f)
     private var isUserSeekingAudio = false
@@ -124,14 +149,20 @@ class MainActivity : AppCompatActivity() {
             val mp = mediaPlayer ?: return
             try {
                 if (mp.isPlaying) {
-                    val posMs = mp.currentPosition.coerceAtLeast(0)
+                    var posMs = mp.currentPosition.coerceAtLeast(0)
                     val durMs = mp.duration.coerceAtLeast(1)
+                    val range = audioLoop
+                    if (!isUserSeekingAudio && range != null && AudioLoopEngine.shouldWrap(posMs, range)) {
+                        posMs = range.startMs
+                        mp.seekTo(posMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                    }
+                    pdfDialog?.onPlayback(posMs / 1000, playing = true)
                     if (!isUserSeekingAudio) {
                         audioScrubber.setProgressMs(posMs)
                         audioTimeText.text =
                             "${CoreLogic.formatClock(posMs / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
                     }
-                    audioUiHandler.postDelayed(this, 250L)
+                    audioUiHandler.postDelayed(this, if (range?.enabled == true) 120L else 250L)
                 }
             } catch (_: IllegalStateException) {
             }
@@ -173,6 +204,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var audioPlayPauseBtn: TextView
     private lateinit var audioFwd5Btn: TextView
     private lateinit var audioSpeedBtn: TextView
+    private lateinit var audioLoopToggleBtn: TextView
+    private lateinit var audioLoopStatusText: TextView
 
     private lateinit var subTabTranscriptBtn: TextView
     private lateinit var subTabChaptersBtn: TextView
@@ -189,6 +222,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chaptersListLayout: LinearLayout
 
     private lateinit var anchorsHeaderLabel: TextView
+    private lateinit var pdfCoursewareBtn: MaterialButton
+    private lateinit var replacePdfBtn: MaterialButton
     private lateinit var anchorsEmptyState: LinearLayout
     private lateinit var anchorsEmptyText: TextView
     private lateinit var anchorsListLayout: LinearLayout
@@ -318,20 +353,16 @@ class MainActivity : AppCompatActivity() {
     ) { success ->
         val rawFile = pendingCameraFile
         pendingCameraFile = null
-        if (!success || rawFile == null || !rawFile.exists()) return@registerForActivityResult
-
-        lifecycleScope.launch {
-            val savedFile = withContext(Dispatchers.IO) {
-                val bmp = decodeSampledBitmap(rawFile.absolutePath, maxSide = 1600) ?: return@withContext null
-                val compressed = repo.saveBitmapAsJpeg(bmp, "camera")
-                bmp.recycle()
+        if (rawFile == null) return@registerForActivityResult
+        if (!success || !rawFile.isFile) {
+            rawFile.delete()
+            return@registerForActivityResult
+        }
+        scanNewBoard("camera_photo") {
+            try {
+                decodeSampledBitmap(rawFile.absolutePath, maxSide = 1800)
+            } finally {
                 rawFile.delete()
-                compressed
-            }
-            if (savedFile != null) {
-                attachVisualAnchor(savedFile, kind = "camera_photo")
-            } else {
-                toast("读取照片失败")
             }
         }
     }
@@ -340,19 +371,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
-            val savedFile = withContext(Dispatchers.IO) {
-                val bmp = decodeSampledBitmapFromUri(uri, 1600) ?: return@withContext null
-                val compressed = repo.saveBitmapAsJpeg(bmp, "gallery")
-                bmp.recycle()
-                compressed
-            }
-            if (savedFile != null) {
-                attachVisualAnchor(savedFile, kind = "gallery_photo")
-            } else {
-                toast("读取图片失败")
-            }
-        }
+        scanNewBoard("gallery_photo") { decodeSampledBitmapFromUri(uri, 1800) }
     }
 
     private val convolutionLauncher = registerForActivityResult(
@@ -376,6 +395,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val pickPdfLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) importPdfFromUri(uri)
+    }
+
     private val createBackupLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -395,6 +420,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         repo = AppRepository(this)
+        pendingCameraFile = savedInstanceState?.getString("pendingCameraName")?.let { File(cacheDir, it) }
         currentConfig = repo.loadConfig()
         applyThemeMode(currentConfig.themeMode)
         setContentView(R.layout.activity_main)
@@ -422,6 +448,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString("activeTab", activeTab)
         outState.putString("activeSubTab", activeSubTab)
         outState.putString("summaryViewMode", summaryViewMode)
+        outState.putString("pendingCameraName", pendingCameraFile?.name)
     }
 
     private fun applyThemeMode(mode: String) {
@@ -443,6 +470,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
+        pdfDialog?.dismiss()
+        boardScanner?.dismiss()
         releaseAudioPlayer()
         super.onDestroy()
     }
@@ -475,6 +504,7 @@ class MainActivity : AppCompatActivity() {
     private fun persistInlineFieldsIfNeeded() {
         val cur = LiveState.currentSession.value
         val hasContent = cur.segments.isNotEmpty() ||
+            cur.pdfPath.isNotBlank() ||
             cur.anchors.isNotEmpty() ||
             cur.chapters.isNotEmpty() ||
             cur.summary.isNotBlank() ||
@@ -520,6 +550,8 @@ class MainActivity : AppCompatActivity() {
         audioPlayPauseBtn = findViewById(R.id.audioPlayPauseBtn)
         audioFwd5Btn = findViewById(R.id.audioFwd5Btn)
         audioSpeedBtn = findViewById(R.id.audioSpeedBtn)
+        audioLoopToggleBtn = findViewById(R.id.audioLoopToggleBtn)
+        audioLoopStatusText = findViewById(R.id.audioLoopStatusText)
 
         subTabTranscriptBtn = findViewById(R.id.subTabTranscriptBtn)
         subTabChaptersBtn = findViewById(R.id.subTabChaptersBtn)
@@ -536,6 +568,8 @@ class MainActivity : AppCompatActivity() {
         chaptersListLayout = findViewById(R.id.chaptersListLayout)
 
         anchorsHeaderLabel = findViewById(R.id.anchorsHeaderLabel)
+        pdfCoursewareBtn = findViewById(R.id.pdfCoursewareBtn)
+        replacePdfBtn = findViewById(R.id.replacePdfBtn)
         anchorsEmptyState = findViewById(R.id.anchorsEmptyState)
         anchorsEmptyText = findViewById(R.id.anchorsEmptyText)
         anchorsListLayout = findViewById(R.id.anchorsListLayout)
@@ -635,11 +669,20 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.convolutionDemoBtn).setOnClickListener {
             convolutionLauncher.launch(Intent(this, ConvolutionActivity::class.java))
         }
+        pdfCoursewareBtn.setOnClickListener {
+            val current = LiveState.currentSession.value
+            if (current.pdfPath.isBlank()) choosePdf() else openPdfCourseware(current)
+        }
+        replacePdfBtn.setOnClickListener { choosePdf() }
 
         audioPlayPauseBtn.setOnClickListener { toggleAudioPlayPause() }
         audioBack5Btn.setOnClickListener { nudgeAudioByMs(-5000) }
         audioFwd5Btn.setOnClickListener { nudgeAudioByMs(5000) }
         audioSpeedBtn.setOnClickListener { cycleAudioSpeed() }
+        findViewById<TextView>(R.id.audioLoopSetABtn).setOnClickListener { markLoopPoint(isStart = true) }
+        findViewById<TextView>(R.id.audioLoopSetBBtn).setOnClickListener { markLoopPoint(isStart = false) }
+        audioLoopToggleBtn.setOnClickListener { toggleAudioLoop() }
+        findViewById<TextView>(R.id.audioLoopClearBtn).setOnClickListener { setAudioLoop(null) }
         findViewById<TextView>(R.id.audioExportBtn).setOnClickListener { exportCurrentAudioToDownloads() }
         findViewById<TextView>(R.id.audioShareBtn).setOnClickListener { shareCurrentAudioFile() }
         findViewById<MaterialButton>(R.id.exportBackupBtn).setOnClickListener {
@@ -665,7 +708,8 @@ class MainActivity : AppCompatActivity() {
             val mp = ensurePlayerPrepared(LiveState.currentSession.value.audioPath)
             if (mp != null) {
                 try {
-                    mp.seekTo(positionMs)
+                    disableLoopOutside(positionMs)
+                    mp.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     audioScrubber.setProgressMs(positionMs)
                     audioTimeText.text =
                         "${CoreLogic.formatClock(positionMs / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
@@ -900,12 +944,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showImportPickerDialog() {
-        val options = arrayOf("从相册选择课件或板书", "导入短录音转写（≤ 7 MB）")
+        val options = arrayOf("从相册选择课件或板书", "导入短录音转写（≤ 7 MB）", "导入 PDF 课件（翻页自动锚定录音）")
         AlertDialog.Builder(this)
             .setTitle("选择导入类型")
             .setItems(options) { _, which ->
                 if (which == 0) {
                     pickImageLauncher.launch("image/*")
+                } else if (which == 2) {
+                    choosePdf()
                 } else {
                     currentConfig = repo.loadConfig()
                     if (currentConfig.apiKey.isBlank()) {
@@ -1891,11 +1937,185 @@ class MainActivity : AppCompatActivity() {
         runAskOrEdit()
     }
 
+    private fun choosePdf() {
+        if (importingPdf) return toast("课件正在导入，请稍候")
+        pickPdfLauncher.launch(arrayOf("application/pdf"))
+    }
+
+    private fun importPdfFromUri(uri: Uri) {
+        if (importingPdf) return
+        val target = LiveState.currentSession.value
+        importingPdf = true
+        pdfCoursewareBtn.isEnabled = false
+        replacePdfBtn.isEnabled = false
+        lifecycleScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    val name = runCatching {
+                        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    }.getOrNull().orEmpty().substringAfterLast('/').substringAfterLast('\\')
+                        .filterNot { it.isISOControl() }.trim().ifBlank { "课堂课件.pdf" }
+                    val safeName = PdfSlideSyncEngine.buildSafePdfFileName(name, target.id)
+                    // Never overwrite the current document while validating a replacement.
+                    val file = File.createTempFile(safeName.removeSuffix(".pdf") + "-", ".pdf", repo.pdfsDir())
+                    var committed = false
+                    try {
+                        val stream = contentResolver.openInputStream(uri) ?: throw IOException()
+                        stream.use { input ->
+                            file.outputStream().use { output ->
+                                PdfFiles.copyLimited(input, output) { ensureActive() }
+                            }
+                        }
+                        val count = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                            PdfRenderer(fd).use { it.pageCount }
+                        }
+                        require(count > 0)
+                        val oldFile = repo.localPdf(target.pdfPath)
+                        val sameDocument = if (oldFile != null) {
+                            PdfFiles.sameContent(oldFile, file)
+                        } else {
+                            // The JSON backup may have been restored without the PDF itself.
+                            target.pdfTitle == name && target.pdfPageCount == count
+                        }
+                        ensureActive()
+                        val updated = repo.updateSessionById(target.id) { latest ->
+                            if (LiveState.currentSession.value.id != target.id || latest.pdfPath != target.pdfPath) {
+                                throw CancellationException("课堂或课件已切换")
+                            }
+                            PdfSlideSyncEngine.attachDocument(latest, file.absolutePath, name, count, sameDocument)
+                        } ?: throw CancellationException("课堂已切换")
+                        committed = true
+                        repo.removeUnusedPdf(target.pdfPath)
+                        updated
+                    } finally {
+                        if (!committed) file.delete()
+                    }
+                }
+                if (LiveState.currentSession.value.id == saved.id) {
+                    switchTab("listen")
+                    switchSubTab("anchors")
+                    openPdfCourseware(saved, 1)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: PdfFiles.TooLarge) {
+                toast("PDF 超过 40 MB，请压缩或拆分后再导入")
+            } catch (_: Exception) {
+                toast("无法导入，请检查 PDF 是否完整、未加密，以及设备剩余空间")
+            } finally {
+                importingPdf = false
+                pdfCoursewareBtn.isEnabled = true
+                replacePdfBtn.isEnabled = true
+            }
+        }
+    }
+
+    private fun pdfTimeSec(session: ClassSession): Int {
+        if (LiveState.isListening.value) return LiveState.elapsedSec.value
+        if (loadedAudioPath == session.audioPath) {
+            runCatching { mediaPlayer?.currentPosition }.getOrNull()?.let { return it / 1000 }
+        }
+        return session.segments.lastOrNull()?.timeSec ?: 0
+    }
+
+    private fun openPdfCourseware(session: ClassSession, requestedPage: Int? = null) {
+        if (pdfDialog != null || isFinishing || isDestroyed) return
+        val file = repo.localPdf(session.pdfPath)
+        if (file == null) {
+            toast("本机未找到课件，请重新导入 PDF")
+            choosePdf()
+            return
+        }
+        val initial = requestedPage
+            ?: PdfSlideSyncEngine.findActivePageForTime(session.anchors, pdfTimeSec(session)) ?: 1
+        pdfDialog = PdfCoursewareDialog(
+            this, session, file, initial,
+            followPlayback = requestedPage == null,
+            onAnchorPage = { page, bitmap, isAuto -> anchorPdfPage(session, page, bitmap, isAuto) },
+            onAnnotatePage = { page, bitmap ->
+                anchorPdfPage(session, page, bitmap, isAuto = false)?.let { openBoardAnnotate(it) }
+            },
+            onOpenConvolution = { page, bitmap ->
+                val current = LiveState.currentSession.value
+                val time = current.anchors.firstOrNull { it.kind == "pdf_page" && it.pageNum == page }?.timeSec
+                    ?: pdfTimeSec(current)
+                val snapshot = withContext(Dispatchers.IO) {
+                    val temp = File(cacheDir, "pdf_convolution.jpg")
+                    temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 94, it)) }
+                    temp
+                }
+                convolutionLauncher.launch(Intent(this, ConvolutionActivity::class.java).apply {
+                    putExtra(ConvolutionActivity.EXTRA_BOARD, snapshot.absolutePath)
+                    putExtra(ConvolutionActivity.EXTRA_SOURCE, "${session.pdfTitle} · P.$page")
+                    putExtra(ConvolutionActivity.EXTRA_SESSION_ID, session.id)
+                    if (hasLocalAudio(current) && !LiveState.isListening.value) {
+                        putExtra(ConvolutionActivity.EXTRA_REPLAY_TIME, time)
+                    }
+                })
+            },
+            onSeekToTime = ::seekAndPlayAudio,
+            onTogglePlayback = ::toggleAudioPlayPause,
+            onClosed = {
+                pdfDialog = null
+                if (!isFinishing && !isDestroyed) renderAnchorsList(LiveState.currentSession.value)
+            }
+        ).also { it.show() }
+    }
+
+    private fun saveCaptureBitmap(bitmap: Bitmap): File =
+        repo.saveBitmapAsJpeg(bitmap, "pdf_${UUID.randomUUID()}", maxSide = 1800, quality = 92)
+
+    private suspend fun anchorPdfPage(
+        session: ClassSession,
+        pageNum: Int,
+        renderedBitmap: Bitmap,
+        isAuto: Boolean
+    ): VisualAnchor? {
+        val timeSec = pdfTimeSec(LiveState.currentSession.value)
+        val label = CoreLogic.formatClock(timeSec)
+        val mark = withContext(Dispatchers.IO) {
+            val snapshot = saveCaptureBitmap(renderedBitmap)
+            var committed = false
+            try {
+                ensureActive()
+                val anchor = VisualAnchor(
+                    id = "anc-${UUID.randomUUID()}", timeSec = timeSec, timeLabel = label,
+                    kind = "pdf_page", imagePath = snapshot.absolutePath, pageNum = pageNum
+                )
+                val updated = repo.updateSessionById(session.id) { latest ->
+                    if (LiveState.currentSession.value.id != session.id || latest.pdfPath != session.pdfPath) {
+                        throw CancellationException("课件已切换")
+                    }
+                    if (isAuto && (!LiveState.isListening.value ||
+                            !PdfSlideSyncEngine.shouldAutoAnchor(pageNum, latest.pdfPageCount, timeSec, latest.anchors))
+                    ) throw CancellationException("已停止听课或该页已锚定")
+                    val linked = CoreLogic.findSurroundingTranscript(latest.segments, timeSec)
+                    latest.copy(anchors = listOf(anchor.copy(linkedTranscript = linked)) + latest.anchors)
+                } ?: return@withContext null
+                committed = true
+                updated.anchors.first()
+            } finally {
+                if (!committed) snapshot.delete()
+            }
+        } ?: return null
+        LiveState.latestCaption.value = "✓ PDF P.$pageNum 已锚定 @ $label"
+        if (!isAuto) toast("已锚定 P.$pageNum · $label")
+        return mark
+    }
+
     private fun renderAnchorsList(session: ClassSession) {
+        // Avoid decoding the entire hidden thumbnail list on every automatic page mark.
+        if (pdfDialog?.isShowing == true) return
         val anchors = session.anchors
         val hasAudio = hasLocalAudio(session)
+        val hasPdf = session.pdfPath.isNotBlank()
+        pdfCoursewareBtn.text = if (hasPdf) "📄 打开 PDF 对照台" else "📄 导入 PDF 课件"
+        replacePdfBtn.visibility = if (hasPdf) View.VISIBLE else View.GONE
         anchorsHeaderLabel.text = "音-图-PPT 锚定时间轴（${anchors.size}）"
-        val key = "${session.id}|$hasAudio|" + anchors.joinToString("|") { "${it.id}:${it.caption.length}:${it.linkedTranscript.length}" }
+        val key = "${session.id}|$hasAudio|${session.pdfPath}|" + anchors.joinToString("|") {
+            "${it.id}:${it.kind}:${it.pageNum}:${it.caption.length}:${it.linkedTranscript.length}"
+        }
         if (key == renderedAnchorsKey) return
         renderedAnchorsKey = key
 
@@ -1945,7 +2165,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             infoCol.addView(TextView(this).apply {
-                text = "${CoreLogic.anchorKindLabel(anc.kind)} · ${anc.timeLabel}"
+                text = "${CoreLogic.anchorLabel(anc)} · ${anc.timeLabel}"
                 textSize = 13.5f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.primary))
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -1980,6 +2200,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 btnBar.addView(playBtn)
                 btnBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+                btnBar.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "🔁 精听"
+                    textSize = 11.5f
+                    setOnClickListener { playAnchorLoop(anc.timeSec) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpPx(5) })
             }
             if (anc.imagePath.isNotBlank()) {
                 val ocrBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
@@ -1997,6 +2222,13 @@ class MainActivity : AppCompatActivity() {
                         setOnClickListener { openBoardAnnotate(anc) }
                     }
                     btnBar.addView(annotateBtn)
+                    if (anc.kind in setOf("camera_photo", "gallery_photo", "screen_ppt")) {
+                        btnBar.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                            text = "📐 矫正增强"
+                            textSize = 11.5f
+                            setOnClickListener { correctBoard(anc) }
+                        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpPx(5) })
+                    }
                 }
                 btnBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(14, 1) })
             }
@@ -2011,7 +2243,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             btnBar.addView(delBtn)
-            row.addView(btnBar)
+            row.addView(HorizontalScrollView(this).apply { addView(btnBar) })
+            if (anc.kind == "pdf_page" && anc.pageNum > 0) {
+                row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "📄 打开对应页"
+                    setOnClickListener { openPdfCourseware(LiveState.currentSession.value, anc.pageNum) }
+                })
+            }
             if (anc.imagePath.isNotBlank() && File(anc.imagePath).isFile) {
                 row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                     text = "用这页板书做卷积实验"
@@ -2040,12 +2278,9 @@ class MainActivity : AppCompatActivity() {
         BoardAnnotateDialog.show(
             this,
             anc.imagePath,
-            "${CoreLogic.anchorKindLabel(anc.kind)} · ${anc.timeLabel}"
+            "${CoreLogic.anchorLabel(anc)} · ${anc.timeLabel}"
         ) {
-            renderedAnchorsKey = ""
-            renderAnchorsList(LiveState.currentSession.value)
-            renderedChaptersKey = ""
-            renderChaptersList(LiveState.currentSession.value)
+            refreshBoardThumbnails()
             toast("已保存板书批注")
         }
     }
@@ -2057,13 +2292,82 @@ class MainActivity : AppCompatActivity() {
         takePictureLauncher.launch(uri)
     }
 
-    private fun attachVisualAnchor(imageFile: File, kind: String) {
-        val cur = LiveState.currentSession.value
-        val timeSec = if (LiveState.isListening.value) {
-            LiveState.elapsedSec.value
-        } else {
-            cur.segments.lastOrNull()?.timeSec ?: 0
+    private fun refreshBoardThumbnails() {
+        renderedAnchorsKey = ""
+        renderedChaptersKey = ""
+        renderAnchorsList(LiveState.currentSession.value)
+        renderChaptersList(LiveState.currentSession.value)
+    }
+
+    private fun showScanner(
+        load: () -> Bitmap?,
+        save: suspend (source: Bitmap, output: Bitmap) -> Unit
+    ) {
+        val sessionId = LiveState.currentSession.value.id
+        lifecycleScope.launch {
+            val source = withContext(Dispatchers.IO) { load() }
+            if (source == null) {
+                toast("读取图片失败")
+                return@launch
+            }
+            if (isFinishing || isDestroyed || LiveState.currentSession.value.id != sessionId) return@launch
+            boardScanner?.dismiss()
+            boardScanner = BoardScannerDialog(this@MainActivity, source) { output ->
+                check(LiveState.currentSession.value.id == sessionId)
+                save(source, output)
+            }.also { scanner ->
+                scanner.setOnDismissListener { if (boardScanner === scanner) boardScanner = null }
+                scanner.show()
+            }
         }
+    }
+
+    private fun scanNewBoard(kind: String, load: () -> Bitmap?) {
+        val cur = LiveState.currentSession.value
+        // Capture the timestamp before the user spends time adjusting corners.
+        val timeSec = if (LiveState.isListening.value) LiveState.elapsedSec.value
+            else cur.segments.lastOrNull()?.timeSec ?: 0
+        showScanner(load) { _, output ->
+            val file = withContext(Dispatchers.IO) {
+                repo.saveBitmapAsJpeg(output, kind.substringBefore('_'), maxSide = 1800, quality = 92)
+            }
+            if (LiveState.currentSession.value.id == cur.id) {
+                attachVisualAnchor(file, kind, timeSec)
+            } else {
+                file.delete()
+                toast("课节已切换，未添加图片")
+            }
+        }
+    }
+
+    private fun correctBoard(anchor: VisualAnchor) {
+        val file = File(anchor.imagePath)
+        showScanner({ decodeSampledBitmap(file.absolutePath, 1800) }) { source, output ->
+            // Skipping an existing capture must leave the original JPEG byte-for-byte intact.
+            if (source !== output) {
+                withContext(Dispatchers.IO) {
+                    check(file.isFile && file.canonicalFile.parentFile == repo.capturesDir().canonicalFile)
+                    val temp = File.createTempFile("board_", ".tmp", file.parentFile)
+                    try {
+                        temp.outputStream().use { stream ->
+                            check(output.compress(Bitmap.CompressFormat.JPEG, 92, stream))
+                            stream.fd.sync()
+                        }
+                        ensureActive()
+                        Files.move(temp.toPath(), file.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    } finally {
+                        temp.delete()
+                    }
+                }
+                refreshBoardThumbnails()
+                toast("已保存矫正后的板书")
+            }
+        }
+    }
+
+    private fun attachVisualAnchor(imageFile: File, kind: String, timeSec: Int) {
+        val cur = LiveState.currentSession.value
         val label = CoreLogic.formatClock(timeSec)
         val linked = CoreLogic.findSurroundingTranscript(cur.segments, timeSec)
         val anchor = VisualAnchor(
@@ -2117,36 +2421,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun decodeSampledBitmap(path: String, maxSide: Int): Bitmap? {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, opts)
-        val longest = maxOf(opts.outWidth, opts.outHeight)
-        var sample = 1
-        while (longest / sample > maxSide) {
-            sample *= 2
-        }
-        return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
+    private fun decodeSampledBitmap(path: String, maxSide: Int): Bitmap? =
+        decodeOrientedBitmap(maxSide) { File(path).inputStream() }
 
-    private fun decodeSampledBitmapFromUri(uri: Uri, maxSide: Int = 1600): Bitmap? {
+    private fun decodeSampledBitmapFromUri(uri: Uri, maxSide: Int = 1800): Bitmap? =
+        decodeOrientedBitmap(maxSide) { contentResolver.openInputStream(uri) }
+
+    private fun decodeOrientedBitmap(maxSide: Int, open: () -> InputStream?): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            val input = contentResolver.openInputStream(uri) ?: return null
-            input.use { BitmapFactory.decodeStream(it, null, bounds) }
+            open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val orientation = runCatching {
+                open()?.use {
+                    ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                }
+            }.getOrNull()
             val longest = maxOf(bounds.outWidth, bounds.outHeight)
             var sample = 1
             while (longest / sample > maxSide) {
                 sample *= 2
             }
-            contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(
-                    stream,
-                    null,
-                    BitmapFactory.Options().apply { inSampleSize = sample }
-                )
+            val bitmap = open()?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: return null
+            val transform = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    transform.setRotate(if (orientation == ExifInterface.ORIENTATION_TRANSPOSE) 90f else -90f)
+                    transform.postScale(-1f, 1f)
+                }
+                else -> return bitmap
             }
-        } catch (_: Throwable) {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
+        } catch (_: Exception) {
             null
         }
     }
@@ -2404,15 +2717,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncAudioPlayerVisibility(session: ClassSession, isListening: Boolean) {
         val available = !isListening && hasLocalAudio(session)
+        if (mediaPlayer != null && (!available || loadedAudioPath != session.audioPath ||
+                loadedAudioSessionId != session.id)) {
+            releaseAudioPlayer()
+        }
         if (!available) {
             audioPlayerCard.visibility = View.GONE
-            if (isListening) releaseAudioPlayer()
             return
         }
         audioPlayerCard.visibility = View.VISIBLE
-        if (loadedAudioPath.isNotEmpty() && loadedAudioPath != session.audioPath) {
-            releaseAudioPlayer()
-        }
         val mp = mediaPlayer
         val estSec = session.audioDurationSec.takeIf { it > 0 }
             ?: ((File(session.audioPath).length() - 44L).coerceAtLeast(0L) / 32000L).toInt()
@@ -2421,12 +2734,28 @@ class MainActivity : AppCompatActivity() {
         if (mp == null) {
             audioScrubber.setProgressMs(0)
             audioTimeText.text = "00:00 / ${CoreLogic.formatClock(estSec)}"
-            audioPlayPauseBtn.text = "▶"
+            showPlaybackState(playing = false)
         }
     }
 
     private fun applyUiStyle() {
         if (UiStyle.isBraun(this)) {
+            val yellow = ColorStateList.valueOf(UiStyle.BRAUN_YELLOW)
+            for (button in listOf(
+                pdfCoursewareBtn, startDailyReviewBtn, summarizeBtn,
+                findViewById<MaterialButton>(R.id.saveAlertPrefsBtn),
+                findViewById<MaterialButton>(R.id.exportBackupBtn)
+            )) {
+                button.backgroundTintList = yellow
+                button.setTextColor(UiStyle.BRAUN_INK)
+                button.iconTint = ColorStateList.valueOf(UiStyle.BRAUN_INK)
+                button.cornerRadius = dpPx(8)
+            }
+            audioPlayPauseBtn.backgroundTintList = yellow
+            audioPlayPauseBtn.setTextColor(UiStyle.BRAUN_INK)
+            for (value in listOf(dashStreakValue, dashDueValue, dashWeekMinValue)) {
+                value.typeface = Typeface.MONOSPACE
+            }
             findViewById<TextView>(R.id.homeHeroTitle)?.typeface =
                 Typeface.create("sans-serif-medium", Typeface.NORMAL)
             val cream = Color.parseColor("#F2F0EA")
@@ -2477,6 +2806,8 @@ class MainActivity : AppCompatActivity() {
                 anchor.kind == "confused_mark" ->
                     pins.add(AudioTimelineScrubberView.MarkerPin(anchor.timeSec, purple))
                 anchor.kind == "screen_ppt" ||
+                    anchor.kind == "pdf_page" ||
+                    anchor.kind == "pdf_snapshot" ||
                     anchor.kind == "camera_photo" ||
                     anchor.kind == "gallery_photo" ->
                     pins.add(AudioTimelineScrubberView.MarkerPin(anchor.timeSec, sky))
@@ -2487,14 +2818,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensurePlayerPrepared(path: String): MediaPlayer? {
         if (path.isBlank() || !File(path).exists()) return null
-        if (mediaPlayer != null && loadedAudioPath == path) return mediaPlayer
+        val session = LiveState.currentSession.value
+        if (mediaPlayer != null && loadedAudioPath == path && loadedAudioSessionId == session.id) return mediaPlayer
         releaseAudioPlayer()
         return try {
             MediaPlayer().apply {
                 setDataSource(path)
                 prepare()
-                setOnCompletionListener {
-                    audioPlayPauseBtn.text = "▶"
+                setOnCompletionListener { player ->
+                    if (player !== mediaPlayer) return@setOnCompletionListener
+                    // At higher playback speeds the final tick can fall after the end of the file.
+                    val range = audioLoop
+                    if (range?.enabled == true) {
+                        playAudioFrom(player, range.startMs)
+                        return@setOnCompletionListener
+                    }
+                    pdfDialog?.onPlayback(0, playing = false)
+                    showPlaybackState(playing = false)
                     audioScrubber.setProgressMs(0)
                     audioTimeText.text = "00:00 / ${CoreLogic.formatClock(duration / 1000)}"
                     audioUiHandler.removeCallbacks(audioTicker)
@@ -2507,11 +2847,99 @@ class MainActivity : AppCompatActivity() {
                 audioTimeText.text = "00:00 / ${CoreLogic.formatClock(duration / 1000)}"
                 mediaPlayer = this
                 loadedAudioPath = path
+                loadedAudioSessionId = session.id
             }
         } catch (e: Exception) {
             toast("音频加载失败：${e.message}")
             null
         }
+    }
+
+    private fun setAudioLoop(range: LoopRange?, a: Int? = null, b: Int? = null) {
+        audioLoop = range
+        draftA = a
+        draftB = b
+        val enabled = range?.enabled == true
+        audioScrubber.setLoopRange(range?.startMs ?: a, range?.endMs ?: b, enabled)
+        audioLoopStatusText.text = when {
+            range != null -> AudioLoopEngine.formatRangeLabel(range)
+            a != null -> "A ${CoreLogic.formatClock(a / 1000)} · 待设 B"
+            b != null -> "B ${CoreLogic.formatClock(b / 1000)} · 待设 A"
+            else -> "选取 A、B 两点"
+        }
+        val braun = UiStyle.isBraun(this)
+        audioLoopToggleBtn.apply {
+            isSelected = enabled
+            text = if (enabled) "关闭" else "精听"
+            contentDescription = if (enabled) "关闭 A-B 精听" else "开启 A-B 精听"
+            setBackgroundResource(if (enabled) R.drawable.bg_home_brand else R.drawable.bg_home_badge)
+            backgroundTintList = if (enabled && braun) ColorStateList.valueOf(UiStyle.BRAUN_YELLOW) else null
+            setTextColor(when {
+                !enabled -> getColor(R.color.home_primary)
+                braun -> UiStyle.BRAUN_INK
+                else -> getColor(R.color.surface)
+            })
+        }
+    }
+
+    private fun markLoopPoint(isStart: Boolean) {
+        val mp = ensurePlayerPrepared(LiveState.currentSession.value.audioPath) ?: return
+        if (mp.duration < AudioLoopEngine.MIN_SPAN_MS) {
+            toast("录音不足 2 秒，无法精听")
+            return
+        }
+        val here = mp.currentPosition.coerceIn(0, mp.duration)
+        val a = if (isStart) here else audioLoop?.startMs ?: draftA
+        val b = if (!isStart) here else audioLoop?.endMs ?: draftB
+        if (a == null || b == null) {
+            setAudioLoop(null, a, b)
+            return
+        }
+        val range = AudioLoopEngine.normalize(a, b, mp.duration) ?: return
+        setAudioLoop(range)
+        if (mp.isPlaying) playAudioFrom(mp, range.startMs)
+    }
+
+    private fun toggleAudioLoop() {
+        val range = audioLoop
+        when {
+            range?.enabled == true -> setAudioLoop(range.copy(enabled = false))
+            range != null -> {
+                val mp = mediaPlayer ?: return
+                setAudioLoop(range.copy(enabled = true))
+                playAudioFrom(mp, range.startMs)
+            }
+            draftA != null || draftB != null -> toast("请先设好 A、B 两点")
+            else -> playAnchorLoop((mediaPlayer?.currentPosition ?: 0) / 1000)
+        }
+    }
+
+    private fun playAnchorLoop(timeSec: Int) {
+        if (LiveState.isListening.value) {
+            toast("请先停止当前听课录音，再回放原声")
+            return
+        }
+        val mp = ensurePlayerPrepared(LiveState.currentSession.value.audioPath) ?: return
+        val range = AudioLoopEngine.anchorWindow(timeSec, mp.duration)
+        if (range == null) {
+            toast("录音不足 2 秒，无法精听")
+            return
+        }
+        setAudioLoop(range)
+        playAudioFrom(mp, range.startMs)
+    }
+
+    private fun disableLoopOutside(positionMs: Int) {
+        val range = audioLoop ?: return
+        if (range.enabled && positionMs !in range.startMs until range.endMs) {
+            setAudioLoop(range.copy(enabled = false))
+        }
+    }
+
+    private fun showPlaybackState(playing: Boolean) {
+        // Monochrome bars keep the theme's foreground color on devices with color emoji fonts.
+        audioPlayPauseBtn.text = if (playing) "❚❚" else "▶"
+        audioPlayPauseBtn.contentDescription = if (playing) "暂停录音回放" else "播放录音"
     }
 
     private fun toggleAudioPlayPause() {
@@ -2523,12 +2951,18 @@ class MainActivity : AppCompatActivity() {
         try {
             if (mp.isPlaying) {
                 mp.pause()
-                audioPlayPauseBtn.text = "▶"
+                pdfDialog?.onPlayback(mp.currentPosition / 1000, playing = false)
+                showPlaybackState(playing = false)
                 audioUiHandler.removeCallbacks(audioTicker)
             } else {
+                val loop = audioLoop
+                if (loop?.enabled == true &&
+                    (mp.currentPosition < loop.startMs || AudioLoopEngine.shouldWrap(mp.currentPosition, loop))) {
+                    mp.seekTo(loop.startMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                }
                 mp.start()
                 applyPlaybackSpeed(mp)
-                audioPlayPauseBtn.text = "⏸"
+                showPlaybackState(playing = true)
                 audioUiHandler.removeCallbacks(audioTicker)
                 audioUiHandler.post(audioTicker)
             }
@@ -2546,19 +2980,23 @@ class MainActivity : AppCompatActivity() {
             toast("本节暂无本地录音文件")
             return
         }
+        if (audioLoop?.enabled == true) setAudioLoop(audioLoop?.copy(enabled = false))
+        val targetMs = (timeSec * 1000L).coerceIn(0L, (mp.duration - 200L).coerceAtLeast(0L)).toInt()
+        playAudioFrom(mp, targetMs)
+    }
+
+    private fun playAudioFrom(mp: MediaPlayer, targetMs: Int) {
         try {
-            val targetMs = (timeSec * 1000).coerceIn(0, (mp.duration - 200).coerceAtLeast(0))
-            mp.seekTo(targetMs)
+            mp.seekTo(targetMs.toLong(), MediaPlayer.SEEK_CLOSEST)
             if (!mp.isPlaying) {
                 mp.start()
             }
             applyPlaybackSpeed(mp)
-            audioPlayPauseBtn.text = "⏸"
-            audioScrubber.setTimelineData(mp.duration.coerceAtLeast(1), session.energyTimeline, buildMarkerPins(session))
+            showPlaybackState(playing = true)
             audioScrubber.setProgressMs(targetMs)
             audioTimeText.text = "${CoreLogic.formatClock(targetMs / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
             audioUiHandler.removeCallbacks(audioTicker)
-            audioUiHandler.post(audioTicker)
+            audioUiHandler.postDelayed(audioTicker, if (audioLoop?.enabled == true) 120L else 250L)
         } catch (_: IllegalStateException) {
         }
     }
@@ -2567,7 +3005,8 @@ class MainActivity : AppCompatActivity() {
         val mp = ensurePlayerPrepared(LiveState.currentSession.value.audioPath) ?: return
         try {
             val next = (mp.currentPosition + deltaMs).coerceIn(0, mp.duration.coerceAtLeast(0))
-            mp.seekTo(next)
+            disableLoopOutside(next)
+            mp.seekTo(next.toLong(), MediaPlayer.SEEK_CLOSEST)
             audioScrubber.setProgressMs(next)
             audioTimeText.text = "${CoreLogic.formatClock(next / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
         } catch (_: IllegalStateException) {
@@ -2602,6 +3041,9 @@ class MainActivity : AppCompatActivity() {
         }
         mediaPlayer = null
         loadedAudioPath = ""
+        loadedAudioSessionId = ""
+        isUserSeekingAudio = false
+        setAudioLoop(null)
     }
 
     private fun dpPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
@@ -2769,7 +3211,9 @@ class MainActivity : AppCompatActivity() {
                     extraNotes = extra,
                     anchors = enrichedAnchors,
                     template = cur.summaryTemplate,
-                    chapters = cur.chapters
+                    chapters = cur.chapters,
+                    pdfTitle = cur.pdfTitle.ifBlank { File(cur.pdfPath).name },
+                    pdfPageCount = cur.pdfPageCount
                 )
             }
             summarizeBtn.isEnabled = true

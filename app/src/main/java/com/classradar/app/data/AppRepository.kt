@@ -19,8 +19,12 @@ import com.classradar.app.core.CoreLogic.VisualAnchor
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,6 +65,11 @@ object LiveState {
 }
 
 class AppRepository(context: Context) {
+    // The foreground service and the activity use separate repository instances.
+    private companion object {
+        val sessionsLock = Any()
+    }
+
     private val appCtx = context.applicationContext
     private val prefs = appCtx.getSharedPreferences("classradar_prefs", Context.MODE_PRIVATE)
     private val sessionsFile = File(appCtx.filesDir, "sessions.json")
@@ -69,6 +78,18 @@ class AppRepository(context: Context) {
         val dir = File(appCtx.filesDir, "captures")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun pdfsDir(): File = File(appCtx.filesDir, "pdfs").apply { mkdirs() }
+
+    fun localPdf(path: String): File? {
+        if (path.isBlank()) return null
+        return PdfFiles.resolve(pdfsDir(), path)
+    }
+
+    fun removeUnusedPdf(path: String) = synchronized(sessionsLock) {
+        val file = localPdf(path) ?: return@synchronized
+        if (listSessions().none { localPdf(it.pdfPath) == file }) file.delete()
     }
 
     fun audioDir(): File {
@@ -155,15 +176,16 @@ class AppRepository(context: Context) {
                 extraSession.chapters.isNotEmpty() ||
                 extraSession.summary.isNotBlank() ||
                 extraSession.extraNotes.isNotBlank() ||
-                extraSession.flashcards.isNotEmpty()
+                extraSession.flashcards.isNotEmpty() ||
+                extraSession.pdfPath.isNotBlank()
             )
-        val all = if (hasExtraContent && extraSession != null) {
+        val all = if (hasExtraContent) {
             CoreLogic.mergeSessions(existing, listOf(extraSession)).merged
         } else {
             existing
         }
         val arr = JSONArray()
-        all.forEach { arr.put(sessionToJson(it)) }
+        all.forEach { arr.put(SessionJson.sessionToJson(it)) }
         val countsObj = JSONObject()
         loadDailyReviewCounts().forEach { (day, count) ->
             countsObj.put(day.toString(), count)
@@ -209,7 +231,7 @@ class AppRepository(context: Context) {
             val incoming = ArrayList<ClassSession>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val parsed = sessionFromJson(obj)
+                val parsed = SessionJson.sessionFromJson(obj)
                 if (parsed.id.isNotBlank()) {
                     incoming.add(parsed)
                 }
@@ -217,8 +239,9 @@ class AppRepository(context: Context) {
             if (incoming.isEmpty()) {
                 return Result.failure(IllegalArgumentException("备份文件中未发现可恢复的课堂记录"))
             }
-            val result = CoreLogic.mergeSessions(listSessions(), incoming)
-            writeSessions(result.merged)
+            val result = synchronized(sessionsLock) {
+                CoreLogic.mergeSessions(listSessions(), incoming).also { writeSessions(it.merged) }
+            }
             incomingCounts?.let { counts ->
                 val mergedCounts = CoreLogic.mergeDailyReviewCounts(loadDailyReviewCounts(), counts)
                 saveDailyReviewCounts(mergedCounts)
@@ -246,13 +269,17 @@ class AppRepository(context: Context) {
         }
 
         val outFile = File(capturesDir(), "${prefix}_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(outFile).use { fos ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        try {
+            FileOutputStream(outFile).use { fos ->
+                if (!scaled.compress(Bitmap.CompressFormat.JPEG, quality, fos)) throw IOException()
+            }
+            return outFile
+        } catch (e: Exception) {
+            outFile.delete()
+            throw e
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
         }
-        if (scaled !== bitmap) {
-            scaled.recycle()
-        }
-        return outFile
     }
 
     fun loadConfig(): AppConfig {
@@ -299,14 +326,13 @@ class AppRepository(context: Context) {
             .apply()
     }
 
-    @Synchronized
-    fun listSessions(): List<ClassSession> {
+    fun listSessions(): List<ClassSession> = synchronized(sessionsLock) {
         if (!sessionsFile.exists()) return emptyList()
         return try {
             val arr = JSONArray(sessionsFile.readText(Charsets.UTF_8))
             val list = ArrayList<ClassSession>(arr.length())
             for (i in 0 until arr.length()) {
-                list.add(sessionFromJson(arr.getJSONObject(i)))
+                list.add(SessionJson.sessionFromJson(arr.getJSONObject(i)))
             }
             list.sortedByDescending { it.updatedAt }
         } catch (_: Exception) {
@@ -314,8 +340,7 @@ class AppRepository(context: Context) {
         }
     }
 
-    @Synchronized
-    fun upsertSession(session: ClassSession): ClassSession {
+    fun upsertSession(session: ClassSession): ClassSession = synchronized(sessionsLock) {
         val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         val updated = session.copy(updatedAt = isoFmt.format(Date()))
         val existing = listSessions().filter { it.id != updated.id }
@@ -329,12 +354,11 @@ class AppRepository(context: Context) {
      * falls back to [fallback] or the current live session, then re-saves via [upsertSession]
      * so [ClassSession.updatedAt] is refreshed.
      */
-    @Synchronized
     fun updateSessionById(
         sessionId: String,
         fallback: ClassSession? = null,
         transform: (ClassSession) -> ClassSession
-    ): ClassSession? {
+    ): ClassSession? = synchronized(sessionsLock) {
         val base = listSessions().firstOrNull { it.id == sessionId }
             ?: fallback?.takeIf { it.id == sessionId }
             ?: LiveState.currentSession.value.takeIf { it.id == sessionId }
@@ -346,8 +370,7 @@ class AppRepository(context: Context) {
         return saved
     }
 
-    @Synchronized
-    fun deleteSession(id: String) {
+    fun deleteSession(id: String) = synchronized(sessionsLock) {
         val all = listSessions()
         val target = all.firstOrNull { it.id == id }
         target?.audioPath?.takeIf { it.isNotBlank() }?.let { path ->
@@ -385,11 +408,12 @@ class AppRepository(context: Context) {
         }
         val next = all.filter { it.id != id }
         writeSessions(next)
+        if (target != null) removeUnusedPdf(target.pdfPath)
     }
 
     private fun writeSessions(list: List<ClassSession>) {
         val arr = JSONArray()
-        list.forEach { arr.put(sessionToJson(it)) }
+        list.forEach { arr.put(SessionJson.sessionToJson(it)) }
         val payload = arr.toString()
         val tmp = File(sessionsFile.parentFile, "sessions.json.tmp")
         tmp.writeText(payload, Charsets.UTF_8)
@@ -399,7 +423,105 @@ class AppRepository(context: Context) {
         }
     }
 
-    private fun sessionToJson(s: ClassSession): JSONObject {
+    @Synchronized
+    fun loadDailyReviewCounts(): Map<Long, Int> {
+        val raw = prefs.getString("daily_review_counts_json", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<Long, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val epochDay = key.toLongOrNull() ?: continue
+                val value = obj.optInt(key, 0)
+                if (value > 0) out[epochDay] = value
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    @Synchronized
+    fun recordReviewEvent(epochDay: Long, delta: Int = 1): Map<Long, Int> {
+        val counts = LinkedHashMap(loadDailyReviewCounts())
+        val next = ((counts[epochDay] ?: 0) + delta).coerceAtLeast(0)
+        if (next > 0) {
+            counts[epochDay] = next
+        } else {
+            counts.remove(epochDay)
+        }
+        val obj = JSONObject()
+        counts.forEach { (day, value) -> obj.put(day.toString(), value) }
+        prefs.edit().putString("daily_review_counts_json", obj.toString()).apply()
+        return counts
+    }
+
+    private fun saveDailyReviewCounts(counts: Map<Long, Int>) {
+        val obj = JSONObject()
+        counts.forEach { (day, value) -> obj.put(day.toString(), value) }
+        prefs.edit().putString("daily_review_counts_json", obj.toString()).apply()
+    }
+
+    @Synchronized
+    fun updateFlashcardInSession(sessionId: String, updatedCard: Flashcard): ClassSession? {
+        return updateSessionById(sessionId) { session ->
+            val cardIndex = session.flashcards.indexOfFirst { it.id == updatedCard.id }
+            if (cardIndex < 0) {
+                session
+            } else {
+                val newCards = session.flashcards.toMutableList()
+                newCards[cardIndex] = updatedCard
+                session.copy(flashcards = newCards)
+            }
+        }
+    }
+}
+
+internal object PdfFiles {
+    const val MAX_BYTES = 40L * 1024 * 1024
+    class TooLarge : IOException()
+
+    fun sameContent(a: File, b: File): Boolean {
+        if (a.length() != b.length()) return false
+        DataInputStream(a.inputStream()).use { first ->
+            DataInputStream(b.inputStream()).use { second ->
+                val left = ByteArray(64 * 1024)
+                val right = ByteArray(left.size)
+                var remaining = a.length()
+                while (remaining > 0) {
+                    val size = minOf(remaining, left.size.toLong()).toInt()
+                    first.readFully(left, 0, size)
+                    second.readFully(right, 0, size)
+                    if (!left.contentEquals(right)) return false
+                    remaining -= size
+                }
+            }
+        }
+        return true
+    }
+
+    fun copyLimited(input: InputStream, output: OutputStream, checkActive: () -> Unit) {
+        val buffer = ByteArray(64 * 1024)
+        var bytes = 0L
+        while (true) {
+            checkActive()
+            val size = input.read(buffer)
+            if (size < 0) break
+            bytes += size
+            if (bytes > MAX_BYTES) throw TooLarge()
+            output.write(buffer, 0, size)
+        }
+    }
+
+    fun resolve(directory: File, path: String): File? = runCatching {
+        val prefix = directory.canonicalFile.path + File.separator
+        File(path).canonicalFile.takeIf { it.path.startsWith(prefix) && it.isFile }
+    }.getOrNull()
+}
+
+internal object SessionJson {
+    fun sessionToJson(s: ClassSession): JSONObject {
         val segs = JSONArray()
         s.segments.forEach { seg ->
             val hits = JSONArray()
@@ -439,6 +561,7 @@ class AppRepository(context: Context) {
                     .put("imagePath", anc.imagePath)
                     .put("caption", anc.caption)
                     .put("linkedTranscript", anc.linkedTranscript)
+                    .put("pageNum", anc.pageNum)
             )
         }
 
@@ -522,6 +645,9 @@ class AppRepository(context: Context) {
             .put("chapters", chapters)
             .put("audioPath", s.audioPath)
             .put("audioDurationSec", s.audioDurationSec)
+            .put("pdfPath", s.pdfPath)
+            .put("pdfTitle", s.pdfTitle)
+            .put("pdfPageCount", s.pdfPageCount)
             .put("summaryTemplate", s.summaryTemplate)
             .put("qaHistory", qaArr)
             .put("flashcards", fcArr)
@@ -530,7 +656,7 @@ class AppRepository(context: Context) {
             .put("emphasisMarksSec", emphasisArr)
     }
 
-    private fun sessionFromJson(obj: JSONObject): ClassSession {
+    fun sessionFromJson(obj: JSONObject): ClassSession {
         val segArr = obj.optJSONArray("segments") ?: JSONArray()
         val segments = ArrayList<TranscriptSegment>(segArr.length())
         for (i in 0 until segArr.length()) {
@@ -577,7 +703,8 @@ class AppRepository(context: Context) {
                     kind = o.optString("kind", "key_mark"),
                     imagePath = o.optString("imagePath"),
                     caption = o.optString("caption"),
-                    linkedTranscript = o.optString("linkedTranscript")
+                    linkedTranscript = o.optString("linkedTranscript"),
+                    pageNum = o.optInt("pageNum", 0).coerceAtLeast(0)
                 )
             )
         }
@@ -674,6 +801,9 @@ class AppRepository(context: Context) {
             chapters = chapters,
             audioPath = obj.optString("audioPath"),
             audioDurationSec = obj.optInt("audioDurationSec"),
+            pdfPath = obj.optString("pdfPath", ""),
+            pdfTitle = obj.optString("pdfTitle", ""),
+            pdfPageCount = obj.optInt("pdfPageCount", 0).coerceAtLeast(0),
             summaryTemplate = obj.optString("summaryTemplate", CoreLogic.TEMPLATE_EXAM),
             qaHistory = qaHistory,
             flashcards = flashcards,
@@ -681,59 +811,5 @@ class AppRepository(context: Context) {
             energyTimeline = energyTimeline,
             emphasisMarksSec = emphasisMarksSec
         )
-    }
-
-    @Synchronized
-    fun loadDailyReviewCounts(): Map<Long, Int> {
-        val raw = prefs.getString("daily_review_counts_json", null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val out = LinkedHashMap<Long, Int>()
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val epochDay = key.toLongOrNull() ?: continue
-                val value = obj.optInt(key, 0)
-                if (value > 0) out[epochDay] = value
-            }
-            out
-        } catch (_: Exception) {
-            emptyMap()
-        }
-    }
-
-    @Synchronized
-    fun recordReviewEvent(epochDay: Long, delta: Int = 1): Map<Long, Int> {
-        val counts = LinkedHashMap(loadDailyReviewCounts())
-        val next = ((counts[epochDay] ?: 0) + delta).coerceAtLeast(0)
-        if (next > 0) {
-            counts[epochDay] = next
-        } else {
-            counts.remove(epochDay)
-        }
-        val obj = JSONObject()
-        counts.forEach { (day, value) -> obj.put(day.toString(), value) }
-        prefs.edit().putString("daily_review_counts_json", obj.toString()).apply()
-        return counts
-    }
-
-    private fun saveDailyReviewCounts(counts: Map<Long, Int>) {
-        val obj = JSONObject()
-        counts.forEach { (day, value) -> obj.put(day.toString(), value) }
-        prefs.edit().putString("daily_review_counts_json", obj.toString()).apply()
-    }
-
-    @Synchronized
-    fun updateFlashcardInSession(sessionId: String, updatedCard: Flashcard): ClassSession? {
-        return updateSessionById(sessionId) { session ->
-            val cardIndex = session.flashcards.indexOfFirst { it.id == updatedCard.id }
-            if (cardIndex < 0) {
-                session
-            } else {
-                val newCards = session.flashcards.toMutableList()
-                newCards[cardIndex] = updatedCard
-                session.copy(flashcards = newCards)
-            }
-        }
     }
 }

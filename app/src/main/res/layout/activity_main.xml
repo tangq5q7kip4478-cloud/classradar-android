@@ -424,27 +424,27 @@
 
                         <TextView
                             android:id="@+id/audioTimeText"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_weight="1"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="9sp"
+                            android:autoSizeMaxTextSize="11.5sp"
+                            android:gravity="center_vertical"
+                            android:maxLines="2"
                             android:fontFamily="monospace"
                             android:text="00:00 / 00:00"
                             android:textColor="@color/home_muted"
                             android:textSize="11.5sp" />
 
-                        <View
-                            android:layout_width="0dp"
-                            android:layout_height="1dp"
-                            android:layout_weight="1" />
-
                         <TextView
                             android:id="@+id/audioBack5Btn"
-                            android:layout_width="wrap_content"
-                            android:layout_height="32dp"
+                            android:layout_width="40dp"
+                            android:layout_height="38dp"
                             android:background="@drawable/bg_home_badge"
                             android:clickable="true"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingHorizontal="9dp"
                             android:text="-5s"
                             android:textColor="@color/home_primary"
                             android:textSize="11.5sp"
@@ -453,8 +453,8 @@
                         <TextView
                             android:id="@+id/audioPlayPauseBtn"
                             android:layout_width="40dp"
-                            android:layout_height="32dp"
-                            android:layout_marginHorizontal="8dp"
+                            android:layout_height="40dp"
+                            android:layout_marginHorizontal="6dp"
                             android:background="@drawable/bg_home_brand"
                             android:clickable="true"
                             android:focusable="true"
@@ -466,27 +466,22 @@
 
                         <TextView
                             android:id="@+id/audioFwd5Btn"
-                            android:layout_width="wrap_content"
-                            android:layout_height="32dp"
+                            android:layout_width="40dp"
+                            android:layout_height="38dp"
                             android:background="@drawable/bg_home_badge"
                             android:clickable="true"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingHorizontal="9dp"
                             android:text="+5s"
                             android:textColor="@color/home_primary"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
-                        <View
-                            android:layout_width="0dp"
-                            android:layout_height="1dp"
-                            android:layout_weight="1" />
-
                         <TextView
                             android:id="@+id/audioSpeedBtn"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="8dp"
                             android:background="@drawable/bg_home_badge"
                             android:clickable="true"
                             android:focusable="true"
@@ -501,6 +496,78 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/audioLoopSetABtn"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:background="@drawable/bg_home_badge"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="设 A"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/audioLoopSetBBtn"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="4dp"
+                            android:background="@drawable/bg_home_badge"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="设 B"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/audioLoopToggleBtn"
+                            android:layout_width="46dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="4dp"
+                            android:background="@drawable/bg_home_badge"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="精听"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/audioLoopStatusText"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginHorizontal="4dp"
+                            android:layout_weight="1"
+                            android:autoSizeMaxTextSize="11.5sp"
+                            android:autoSizeMinTextSize="9sp"
+                            android:autoSizeTextType="uniform"
+                            android:fontFamily="monospace"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="选取 A、B 两点"
+                            android:textColor="@color/home_muted" />
+
+                        <TextView
+                            android:id="@+id/audioLoopClearBtn"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:background="@drawable/bg_home_badge"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="清除"
+                            android:textColor="@color/home_ink"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:gravity="end"
                         android:orientation="horizontal">
@@ -508,7 +575,7 @@
                         <TextView
                             android:id="@+id/audioExportBtn"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="38dp"
                             android:background="@drawable/bg_home_badge"
                             android:clickable="true"
                             android:focusable="true"
@@ -522,7 +589,7 @@
                         <TextView
                             android:id="@+id/audioShareBtn"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="38dp"
                             android:layout_marginStart="8dp"
                             android:background="@drawable/bg_home_badge"
                             android:clickable="true"
@@ -882,12 +949,39 @@
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/pdfCoursewareBtn"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="📄 导入 PDF 课件"
+                            android:textColor="@color/home_chrome"
+                            app:backgroundTint="@color/home_primary" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/replacePdfBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:paddingHorizontal="12dp"
+                            android:text="更换 PDF"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/convolutionDemoBtn"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
                         android:text="体验卷积实验" />
 
                     <LinearLayout
@@ -1798,7 +1892,7 @@
                         android:id="@+id/archiveSearchInput"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_card"
+                        android:background="@drawable/bg_home_field"
                         android:hint="🔍 跨全部课程搜索（如：期末、作业、傅里叶）"
                         android:inputType="text"
                         android:padding="12dp"

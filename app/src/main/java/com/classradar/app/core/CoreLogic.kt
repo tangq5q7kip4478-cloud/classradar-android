@@ -59,10 +59,11 @@ object CoreLogic {
         val id: String,
         val timeSec: Int,
         val timeLabel: String,
-        val kind: String, // screen_ppt | camera_photo | gallery_photo | key_mark
+        val kind: String, // screen_ppt | camera_photo | gallery_photo | key_mark | pdf_page
         val imagePath: String = "",
         val caption: String = "",
-        val linkedTranscript: String = ""
+        val linkedTranscript: String = "",
+        val pageNum: Int = 0 // 1-based for PDF pages
     )
 
     data class LiveChapter(
@@ -133,7 +134,10 @@ object CoreLogic {
         val flashcards: List<Flashcard> = emptyList(),
         val quizQuestions: List<QuizQuestion> = emptyList(),
         val energyTimeline: List<Int> = emptyList(),
-        val emphasisMarksSec: List<Int> = emptyList()
+        val emphasisMarksSec: List<Int> = emptyList(),
+        val pdfPath: String = "",
+        val pdfTitle: String = "",
+        val pdfPageCount: Int = 0
     )
 
     data class AppConfig(
@@ -190,15 +194,42 @@ object CoreLogic {
             if (prev == null) {
                 byId[item.id] = item
                 added++
-            } else if (item.updatedAt > prev.updatedAt ||
-                (item.updatedAt == prev.updatedAt && item.summary.length > prev.summary.length)
-            ) {
-                byId[item.id] = item
-                updated++
+            } else {
+                val incomingWins = item.updatedAt > prev.updatedAt ||
+                    (item.updatedAt == prev.updatedAt && item.summary.length > prev.summary.length)
+                val result = if (incomingWins) merge(item, prev) else merge(prev, item)
+                if (result != prev) {
+                    byId[item.id] = result
+                    updated++
+                }
             }
         }
         val merged = byId.values.sortedByDescending { it.updatedAt }
         return BackupMergeResult(merged = merged, added = added, updated = updated)
+    }
+
+    // Older backup formats could update the notes without knowing about PDF fields.
+    private fun merge(preferred: ClassSession, other: ClassSession): ClassSession {
+        if (other.pdfPath.isBlank() || (preferred.pdfPath.isNotBlank() && preferred.pdfPath != other.pdfPath)) {
+            return preferred
+        }
+        val marks = other.anchors.filter { it.kind == "pdf_page" && it.pageNum > 0 }.associateBy { it.id }
+        val restored = preferred.anchors.map { anchor ->
+            val old = marks[anchor.id]
+            if (anchor.kind == "pdf_page" && anchor.pageNum == 0 && old != null) {
+                anchor.copy(pageNum = old.pageNum)
+            } else anchor
+        }
+        val missing = if (preferred.pdfPath.isBlank()) {
+            val ids = restored.mapTo(hashSetOf()) { it.id }
+            marks.values.filterNot { it.id in ids }
+        } else emptyList()
+        return preferred.copy(
+            pdfPath = other.pdfPath,
+            pdfTitle = preferred.pdfTitle.ifBlank { other.pdfTitle },
+            pdfPageCount = preferred.pdfPageCount.takeIf { it > 0 } ?: other.pdfPageCount,
+            anchors = restored + missing
+        )
     }
 
     /**
@@ -297,9 +328,14 @@ object CoreLogic {
         "screen_ppt" -> "🖥️ 屏幕PPT"
         "camera_photo" -> "📷 实拍板书"
         "gallery_photo" -> "🖼️ 相册课件"
+        "pdf_page" -> "📄 PDF 课件"
+        "pdf_snapshot" -> "📄 历史课件快照"
         "confused_mark" -> "❓ 待攻克难点"
         else -> "🔖 重点时刻"
     }
+
+    fun anchorLabel(anchor: VisualAnchor): String =
+        anchorKindLabel(anchor.kind) + if (anchor.pageNum > 0) " P.${anchor.pageNum}" else ""
 
     /**
      * Extract surrounding transcript segments within [timeSec - windowSec, timeSec + windowSec].
@@ -344,7 +380,10 @@ object CoreLogic {
         extraNotes: String,
         anchors: List<VisualAnchor> = emptyList(),
         template: String = TEMPLATE_EXAM,
-        chapters: List<LiveChapter> = emptyList()
+        chapters: List<LiveChapter> = emptyList(),
+        pdfTitle: String = "",
+        pdfPageCount: Int = 0,
+        pdfPath: String = ""
     ): Pair<String, String> {
         val headings = when (template) {
             TEMPLATE_STUDY -> listOf(
@@ -385,6 +424,10 @@ object CoreLogic {
 
         val sb = StringBuilder()
         sb.append("课程名称：").append(courseTitle.ifBlank { "未命名课堂" })
+        if (pdfTitle.isNotBlank() || pdfPath.isNotBlank()) {
+            sb.append("\nPDF 课件：").append(pdfTitle.ifBlank { pdfPath.substringAfterLast('/') })
+            if (pdfPageCount > 0) sb.append("（共 ${pdfPageCount} 页）")
+        }
         if (chapters.isNotEmpty()) {
             sb.append("\n\n【课中即时分段小结】\n")
             for (ch in chapters) {
@@ -401,7 +444,7 @@ object CoreLogic {
         if (anchors.isNotEmpty()) {
             sb.append("\n\n【音-图-PPT 联合锚定记录】\n")
             for (a in anchors) {
-                sb.append("- [").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind))
+                sb.append("- [").append(a.timeLabel).append("] ").append(anchorLabel(a))
                 if (a.caption.isNotBlank()) {
                     sb.append("\n  画面提取要点：").append(a.caption.trim())
                 }
@@ -452,7 +495,7 @@ object CoreLogic {
         if (anchors.isNotEmpty()) {
             sb.append("\n【本阶段画面/PPT】\n")
             for (a in anchors) {
-                sb.append("- [").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind))
+                sb.append("- [").append(a.timeLabel).append("] ").append(anchorLabel(a))
                 if (a.caption.isNotBlank()) sb.append("：").append(a.caption.trim())
                 sb.append("\n")
             }
@@ -551,7 +594,7 @@ object CoreLogic {
         if (session.anchors.isNotEmpty()) {
             sb.append("\n\n【PPT/板书识图要点】\n")
             session.anchors.take(12).forEach { a ->
-                sb.append("- [").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind))
+                sb.append("- [").append(a.timeLabel).append("] ").append(anchorLabel(a))
                 if (a.caption.isNotBlank()) sb.append("：").append(a.caption.trim())
                 sb.append("\n")
             }
@@ -605,7 +648,7 @@ object CoreLogic {
         if (session.anchors.isNotEmpty()) {
             sb.append("\n\n【PPT/板书与重点标记】\n")
             session.anchors.take(16).forEach { a ->
-                sb.append("- [").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind))
+                sb.append("- [").append(a.timeLabel).append("] ").append(anchorLabel(a))
                 if (a.caption.isNotBlank()) sb.append("：").append(a.caption.trim())
                 sb.append("\n")
             }
@@ -691,6 +734,7 @@ object CoreLogic {
         for (s in sessions) {
             val candidates = ArrayList<String>()
             candidates.add(s.courseTitle)
+            candidates.add(s.pdfTitle)
             candidates.add(s.summary)
             candidates.add(s.extraNotes)
             s.chapters.forEach { ch ->
@@ -731,6 +775,12 @@ object CoreLogic {
         val sb = StringBuilder()
         sb.append("# ").append(session.courseTitle.ifBlank { "未命名课堂" }).append("\n\n")
         sb.append("- 记录时间：").append(session.updatedAt.ifBlank { session.createdAt }).append("\n\n")
+        if (session.pdfTitle.isNotBlank() || session.pdfPath.isNotBlank()) {
+            sb.append("- PDF 课件：").append(session.pdfTitle.ifBlank { session.pdfPath.substringAfterLast('/') })
+            if (session.pdfPageCount > 0) sb.append("（共 ${session.pdfPageCount} 页）")
+            if (session.pdfPath.isNotBlank()) sb.append("\n  - 本机路径：").append(session.pdfPath)
+            sb.append("\n\n")
+        }
 
         if (session.summary.isNotBlank()) {
             sb.append("## AI 智能重点总结\n\n").append(session.summary.trim()).append("\n\n")
@@ -750,7 +800,7 @@ object CoreLogic {
         if (session.anchors.isNotEmpty()) {
             sb.append("## 音-图-PPT 联合锚定时间轴\n\n")
             for (a in session.anchors) {
-                sb.append("- **[").append(a.timeLabel).append("] ").append(anchorKindLabel(a.kind)).append("**\n")
+                sb.append("- **[").append(a.timeLabel).append("] ").append(anchorLabel(a)).append("**\n")
                 if (a.caption.isNotBlank()) {
                     sb.append("  - 画面内容：").append(a.caption.trim()).append("\n")
                 }

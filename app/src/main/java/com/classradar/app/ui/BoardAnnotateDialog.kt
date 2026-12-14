@@ -15,10 +15,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.classradar.app.R
 import java.io.File
 import java.io.FileOutputStream
@@ -43,10 +46,12 @@ object BoardAnnotateDialog {
 
         val chrome = color(context, R.color.home_chrome)
         val card = color(context, R.color.home_card)
-        val primary = color(context, R.color.home_primary)
+        val braun = UiStyle.isBraun(context)
+        val primary = if (braun) UiStyle.BRAUN_YELLOW else color(context, R.color.home_primary)
         val ink = color(context, R.color.home_ink)
         val border = color(context, R.color.home_border)
-        val onPrimary = readableOn(primary, chrome, Color.WHITE)
+        val onPrimary = if (braun) UiStyle.BRAUN_INK else color(context, R.color.surface)
+        val toolRadius = if (braun) 6f else 14f
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -71,7 +76,7 @@ object BoardAnnotateDialog {
                 background = roundedBox(
                     context,
                     bgColor,
-                    10f,
+                    if (braun) 6f else 10f,
                     if (bgColor == primary) null else border,
                     1f
                 )
@@ -170,7 +175,7 @@ object BoardAnnotateDialog {
         val toolbar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox(context, card, 22f, border, 1f)
+            background = roundedBox(context, card, if (braun) 9f else 22f, border, 1f)
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
@@ -199,7 +204,7 @@ object BoardAnnotateDialog {
                 button.background = roundedBox(
                     context,
                     if (selected) primary else card,
-                    14f,
+                    toolRadius,
                     if (selected) primary else border,
                     1f
                 )
@@ -213,7 +218,7 @@ object BoardAnnotateDialog {
 
         val resetBtn = toolButton("1:1").apply {
             setOnClickListener { canvasView.resetZoom() }
-            background = roundedBox(context, card, 14f, border, 1f)
+            background = roundedBox(context, card, toolRadius, border, 1f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -221,7 +226,10 @@ object BoardAnnotateDialog {
         }
         toolbar.addView(resetBtn)
 
-        toolbarWrap.addView(toolbar)
+        toolbarWrap.addView(HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(toolbar)
+        })
 
         root.addView(topBar)
         root.addView(canvasView)
@@ -240,7 +248,10 @@ object BoardAnnotateDialog {
                 WindowManager.LayoutParams.MATCH_PARENT
             )
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            WindowInsetsControllerCompat(this, decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
             statusBarColor = chrome
             navigationBarColor = chrome
         }
@@ -288,12 +299,4 @@ object BoardAnnotateDialog {
         }
     }
 
-    private fun readableOn(background: Int, darkText: Int, lightText: Int): Int {
-        val brightness = (
-            0.299 * Color.red(background) +
-                0.587 * Color.green(background) +
-                0.114 * Color.blue(background)
-            ) / 255.0
-        return if (brightness > 0.5) darkText else lightText
-    }
 }

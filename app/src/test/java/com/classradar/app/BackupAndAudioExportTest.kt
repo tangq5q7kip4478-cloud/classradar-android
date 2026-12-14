@@ -3,12 +3,124 @@ package com.classradar.app
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.ClassSession
 import com.classradar.app.core.CoreLogic.Flashcard
+import com.classradar.app.core.CoreLogic.VisualAnchor
+import com.classradar.app.core.PdfSlideSyncEngine
+import com.classradar.app.data.PdfFiles
+import com.classradar.app.data.SessionJson
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 
 class BackupAndAudioExportTest {
+
+    @get:Rule val files = TemporaryFolder()
+
+    private val pdf = ClassSession(
+        "s", "微积分", "01", "02", pdfPath = "/files/pdfs/lecture.pdf",
+        pdfTitle = "导数.pdf", pdfPageCount = 12,
+        anchors = listOf(VisualAnchor("p", 65, "01:05", "pdf_page", pageNum = 7))
+    )
+
+    @Test
+    fun importAcceptsExactlyFortyMiBAndRejectsOneExtraByteWithoutTrustingMetadata() {
+        fun stream(size: Long) = object : InputStream() {
+            var remaining = size
+            override fun read() = error("Expected buffered reads")
+            override fun read(buffer: ByteArray, offset: Int, len: Int): Int {
+                if (remaining == 0L) return -1
+                val size = minOf(remaining, len.toLong()).toInt()
+                remaining -= size
+                return size
+            }
+        }
+        val bytes = 40L * 1024 * 1024
+        var written = 0L
+        val sink = object : OutputStream() {
+            override fun write(value: Int) = error("Expected buffered writes")
+            override fun write(buffer: ByteArray, offset: Int, len: Int) { written += len }
+        }
+        PdfFiles.copyLimited(stream(bytes), sink) {}
+        assertEquals(bytes, written)
+        written = 0L
+        assertThrows(PdfFiles.TooLarge::class.java) { PdfFiles.copyLimited(stream(bytes + 1), sink) {} }
+        assertTrue(written <= bytes)
+    }
+
+    @Test
+    fun localPdfResolutionRejectsDirectorySiblingAndParentTraversal() {
+        val root = files.newFolder("pdfs")
+        val file = File(root, "lecture.pdf").apply { writeText("demo") }
+        val sibling = File(files.newFolder("pdfs-copy"), file.name).apply { writeText("other") }
+        assertEquals(file.canonicalFile, PdfFiles.resolve(root, file.absolutePath))
+        assertNull(PdfFiles.resolve(root, root.absolutePath))
+        assertNull(PdfFiles.resolve(root, sibling.absolutePath))
+        assertNull(PdfFiles.resolve(root, File(root, "../pdfs-copy/lecture.pdf").path))
+        assertNull(PdfFiles.resolve(root, File(root, "missing.pdf").path))
+    }
+
+    @Test
+    fun replacingDifferentFilesWithSameNameKeepsOldSnapshotsOutOfNewCoverage() {
+        val old = files.newFile("a.pdf").apply { writeBytes(ByteArray(65537)) }
+        val next = files.newFile("b.pdf").apply { writeBytes(old.readBytes()) }
+        fun replace() = PdfSlideSyncEngine.attachDocument(
+            pdf, next.path, pdf.pdfTitle, pdf.pdfPageCount, PdfFiles.sameContent(old, next)
+        )
+        assertEquals(pdf.anchors, replace().anchors)
+        next.writeBytes(ByteArray(65537).apply { this[lastIndex] = 1 })
+        val replaced = replace()
+        assertEquals(pdf.anchors.single().copy(kind = "pdf_snapshot"), replaced.anchors.single())
+        assertEquals(0, PdfSlideSyncEngine.summarizeCoverage(12, replaced.anchors).totalMarks)
+    }
+
+    @Test
+    fun pdfMetadataAndMarksRoundTripThroughRepositoryJson() {
+        val serialized = SessionJson.sessionToJson(pdf).toString()
+        assertEquals(pdf, SessionJson.sessionFromJson(JSONObject(serialized)))
+        val legacy = SessionJson.sessionFromJson(JSONObject("""{"id":"s","anchors":[{"kind":"screen_ppt"}]}"""))
+        assertEquals("", legacy.pdfPath)
+        assertEquals("", legacy.pdfTitle)
+        assertEquals(0, legacy.pdfPageCount)
+        assertEquals(0, legacy.anchors.single().pageNum)
+    }
+
+    @Test
+    fun mergingOlderSchemasRetainsPdfAndNewerNotesWithoutMixingDifferentFiles() {
+        val legacy = ClassSession("s", "微积分", "01", "03", summary = "新内容")
+        fun merged(a: ClassSession, b: ClassSession) =
+            CoreLogic.mergeSessions(listOf(a), listOf(b)).merged.single()
+        val expected = pdf.copy(updatedAt = "03", summary = "新内容")
+        assertEquals(expected, merged(pdf, legacy))
+        assertEquals(expected, merged(legacy, pdf))
+        assertEquals(expected, merged(pdf, legacy.copy(anchors = listOf(pdf.anchors.single().copy(pageNum = 0)))))
+        val replacement = legacy.copy(pdfPath = "other.pdf", pdfTitle = "第二讲", pdfPageCount = 4)
+        assertEquals(replacement, merged(pdf, replacement))
+        assertEquals(pdf, merged(pdf.copy(anchors = emptyList(), updatedAt = "01"), pdf))
+    }
+
+    @Test
+    fun markdownAndSummaryKeepCoursewareContextAndPageReferences() {
+        val markdown = CoreLogic.exportSessionMarkdown(pdf)
+        val prompt = CoreLogic.buildSummaryPrompt(
+            pdf.courseTitle, "", "", pdf.anchors, pdfTitle = pdf.pdfTitle,
+            pdfPageCount = pdf.pdfPageCount, pdfPath = pdf.pdfPath
+        ).second
+        for (text in listOf(markdown, prompt)) {
+            assertTrue(text.contains("导数.pdf"))
+            assertTrue(text.contains("12 页"))
+            assertTrue(text.contains("[01:05] 📄 PDF 课件 P.7"))
+        }
+        assertTrue(markdown.contains(pdf.pdfPath))
+        assertFalse(prompt.contains(pdf.pdfPath))
+    }
 
     @Test
     fun buildSafeAudioFileNameSanitizesIllegalCharsAndFallback() {
