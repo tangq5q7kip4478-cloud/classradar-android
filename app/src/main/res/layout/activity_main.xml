@@ -1277,6 +1277,15 @@
                                 app:iconTint="@color/home_primary" />
                         </LinearLayout>
 
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/exportPdfHandoutBtn"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="📄 导出 PDF 讲义"
+                            android:textColor="@color/home_primary"
+                            android:textSize="12sp" />
+
                         <LinearLayout
                             android:id="@+id/summaryRichContainer"
                             android:layout_width="match_parent"
@@ -1302,6 +1311,20 @@
                             android:layout_width="match_parent"
                             android:layout_height="310dp"
                             android:background="@drawable/bg_input" />
+
+                        <ScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="76dp"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input"
+                            android:fillViewport="true">
+
+                            <TextView
+                                android:id="@+id/mindMapNodeDetailText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:padding="10dp" />
+                        </ScrollView>
 
                         <LinearLayout
                             android:layout_width="match_parent"

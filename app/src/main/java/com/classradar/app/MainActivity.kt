@@ -3,6 +3,7 @@ package com.classradar.app
 import android.Manifest
 import android.app.Activity
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,6 +14,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
@@ -94,6 +96,7 @@ import com.classradar.app.ui.MindMapView
 import com.classradar.app.ui.PdfCoursewareDialog
 import com.classradar.app.ui.RetentionForecastView
 import com.classradar.app.ui.StudyHeatmapView
+import com.classradar.app.ui.StudySheetPdfExporter
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
@@ -121,6 +124,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_OPEN_CAMERA = "open_camera"
         private const val SILENCE_BLOCK_MS = 200
+        private val MIND_TIMESTAMP = Regex("""\[(\d+):([0-5]\d)(?:[-–—]\d+:[0-5]\d)?]""")
     }
 
     private lateinit var repo: AppRepository
@@ -138,6 +142,10 @@ class MainActivity : AppCompatActivity() {
     private var boardScanner: BoardScannerDialog? = null
     private var pdfDialog: PdfCoursewareDialog? = null
     private var importingPdf = false
+    private var pendingPdfExportSession: ClassSession? = null
+    private var pendingPdfExportSessionId: String? = null
+    private var exportingPdfHandout = false
+    private val archivePdfHandoutButtons = mutableListOf<MaterialButton>()
     private var renderedAnchorsKey = ""
     private var renderedChaptersKey = ""
     private var renderedSummaryKey = ""
@@ -292,6 +300,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var summaryRichContainer: LinearLayout
     private lateinit var summaryMindContainer: LinearLayout
     private lateinit var mindMapView: MindMapView
+    private lateinit var mindMapNodeDetailText: TextView
+    private lateinit var exportPdfHandoutBtn: MaterialButton
     private lateinit var qaModeAskBtn: TextView
     private lateinit var qaModeSocraticBtn: TextView
     private lateinit var qaModeEditBtn: TextView
@@ -427,6 +437,30 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) importPdfFromUri(uri)
     }
 
+    private val createPdfHandoutLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val requestedId = pendingPdfExportSessionId
+        val snapshot = pendingPdfExportSession
+        pendingPdfExportSessionId = null
+        pendingPdfExportSession = null
+        if (uri == null) {
+            updateHandoutButtons()
+            return@registerForActivityResult
+        }
+        val session = requestedId?.let { id ->
+            snapshot?.takeIf { it.id == id }
+                ?: LiveState.currentSession.value.takeIf { it.id == id }
+                ?: repo.listSessions().firstOrNull { it.id == id }
+        }
+        if (session == null) {
+            updateHandoutButtons()
+            toast("找不到待导出的课节，请重试")
+            return@registerForActivityResult
+        }
+        exportPdfHandout(uri, session)
+    }
+
     private val createBackupLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -447,6 +481,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         repo = AppRepository(this)
         pendingCameraFile = savedInstanceState?.getString("pendingCameraName")?.let { File(cacheDir, it) }
+        pendingPdfExportSessionId = savedInstanceState?.getString("pendingPdfExportSessionId")
         currentConfig = repo.loadConfig()
         applyThemeMode(currentConfig.themeMode)
         setContentView(R.layout.activity_main)
@@ -475,6 +510,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString("activeSubTab", activeSubTab)
         outState.putString("summaryViewMode", summaryViewMode)
         outState.putString("pendingCameraName", pendingCameraFile?.name)
+        outState.putString("pendingPdfExportSessionId", pendingPdfExportSessionId)
     }
 
     private fun applyThemeMode(mode: String) {
@@ -646,6 +682,9 @@ class MainActivity : AppCompatActivity() {
         summaryRichContainer = findViewById(R.id.summaryRichContainer)
         summaryMindContainer = findViewById(R.id.summaryMindContainer)
         mindMapView = findViewById(R.id.mindMapView)
+        mindMapNodeDetailText = findViewById(R.id.mindMapNodeDetailText)
+        exportPdfHandoutBtn = findViewById(R.id.exportPdfHandoutBtn)
+        updateHandoutButtons()
         qaModeAskBtn = findViewById(R.id.qaModeAskBtn)
         qaModeSocraticBtn = findViewById(R.id.qaModeSocraticBtn)
         qaModeEditBtn = findViewById(R.id.qaModeEditBtn)
@@ -771,6 +810,7 @@ class MainActivity : AppCompatActivity() {
         summaryModeDocBtn.setOnClickListener { setSummaryViewMode("doc") }
         summaryModeMindBtn.setOnClickListener { setSummaryViewMode("mind") }
         summaryModeDeckBtn.setOnClickListener { setSummaryViewMode("deck") }
+        bindMindMapDetails(mindMapView, mindMapNodeDetailText, { LiveState.currentSession.value })
         findViewById<MaterialButton>(R.id.mindMapResetBtn).setOnClickListener { mindMapView.resetViewport() }
         findViewById<MaterialButton>(R.id.mindMapFullscreenBtn).setOnClickListener { openFullscreenMindMap() }
 
@@ -918,6 +958,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.shareSummaryBtn).setOnClickListener {
             shareMarkdown(LiveState.currentSession.value)
         }
+        exportPdfHandoutBtn.setOnClickListener { requestPdfHandout(LiveState.currentSession.value) }
 
         archiveSearchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -1341,6 +1382,7 @@ class MainActivity : AppCompatActivity() {
             summaryTimelineRow.addView(chip)
 
             val card = LinearLayout(this).apply {
+                tag = ch.id
                 orientation = LinearLayout.VERTICAL
                 background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
                 setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
@@ -1449,10 +1491,13 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        val mindKey = "${session.id}:${session.courseTitle}:${session.summary.hashCode()}:${session.chapters.size}:${session.anchors.size}"
+        val mindKey = "${session.id}:${session.courseTitle}:${session.summary.hashCode()}:" +
+            if (session.summary.isNotBlank()) "summary" else if (session.chapters.isNotEmpty()) {
+                session.chapters.take(6).hashCode().toString()
+            } else session.anchors.take(6).hashCode().toString()
         if (mindKey != renderedMindKey) {
             renderedMindKey = mindKey
-            mindMapView.setMindNode(NoteFormatter.buildMindMap(session))
+            if (mindMapView.setMindNode(NoteFormatter.buildMindMap(session))) clearMindMapDetails(mindMapNodeDetailText)
         }
     }
 
@@ -2168,6 +2213,7 @@ class MainActivity : AppCompatActivity() {
 
         for (anc in anchors) {
             val row = LinearLayout(this).apply {
+                tag = anc.id
                 orientation = LinearLayout.VERTICAL
                 background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
                 setPadding(24, 20, 24, 20)
@@ -2540,8 +2586,8 @@ class MainActivity : AppCompatActivity() {
             ),
             mode
         )
-        if (mode == "mind") {
-            mindMapView.setMindNode(NoteFormatter.buildMindMap(LiveState.currentSession.value))
+        if (mode == "mind" && mindMapView.setMindNode(NoteFormatter.buildMindMap(LiveState.currentSession.value))) {
+            clearMindMapDetails(mindMapNodeDetailText)
         }
         if (mode == "deck") {
             renderedDeckKey = ""
@@ -2583,6 +2629,91 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun clearMindMapDetails(detail: TextView) {
+        detail.text = "点击节点查看全文；再次点击同一分支可折叠或展开。"
+        detail.setOnClickListener(null)
+        detail.isClickable = false
+        (detail.parent as? ScrollView)?.scrollTo(0, 0)
+    }
+
+    private fun bindMindMapDetails(
+        map: MindMapView,
+        detail: TextView,
+        sessionProvider: () -> ClassSession,
+        onNavigate: () -> Unit = {}
+    ) {
+        detail.textSize = 12f
+        detail.setTextColor(getColor(R.color.home_ink))
+        detail.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        clearMindMapDetails(detail)
+        map.onNodeTapped = { title, depth, collapsed ->
+            val session = sessionProvider()
+            val stamp = MIND_TIMESTAMP.find(title)
+            val explicitSec = stamp?.let { match ->
+                match.groupValues[1].toIntOrNull()?.let { minutes ->
+                    (minutes * 60L + match.groupValues[2].toInt()).takeIf { it <= Int.MAX_VALUE }?.toInt()
+                }
+            }
+            val plainTitle = title.trim()
+            val namedAnchor = if (depth == 0) null else session.anchors.firstOrNull {
+                val label = NoteFormatter.stripMarkdown(it.caption.ifBlank { CoreLogic.anchorKindLabel(it.kind) })
+                plainTitle == label || plainTitle == "[${it.timeLabel}] $label"
+            }
+            val chapter = if (depth != 0 && namedAnchor == null) {
+                session.chapters.firstOrNull {
+                    plainTitle == NoteFormatter.stripMarkdown(it.title) || plainTitle == "[${it.timeRangeLabel}] ${it.title}"
+                } ?: if (explicitSec != null) session.chapters.firstOrNull { it.startSec == explicitSec } else null
+            } else null
+            val anchor = namedAnchor ?: explicitSec?.let { sec -> session.anchors.firstOrNull { it.timeSec == sec } }
+            val targetSec = explicitSec ?: chapter?.startSec ?: anchor?.timeSec
+            val current = LiveState.currentSession.value.id == session.id
+            val listening = LiveState.isListening.value
+            val replaySec = targetSec?.takeIf { current && !listening && hasLocalAudio(session) }
+            val destination = when {
+                chapter != null -> "chapters"
+                anchor != null -> "anchors"
+                else -> null
+            }
+            val jumpLabel = when {
+                replaySec != null -> "点击回听 ${CoreLogic.formatClock(replaySec)}"
+                current && destination == "chapters" -> "点击查看对应章节"
+                current && destination == "anchors" -> "点击查看对应锚点"
+                targetSec != null && listening -> "录音结束后可按 ${CoreLogic.formatClock(targetSec)} 回听"
+                targetSec != null -> "时间 ${CoreLogic.formatClock(targetSec)} · 暂无本地录音"
+                else -> null
+            }
+            val branchLabel = when (collapsed) {
+                true -> "分支已折叠 · 再点展开"
+                false -> "分支已展开 · 再点折叠"
+                null -> null
+            }
+            detail.text = listOfNotNull(title, branchLabel, jumpLabel).joinToString("\n")
+            (detail.parent as? ScrollView)?.scrollTo(0, 0)
+            detail.setOnClickListener(null)
+            detail.isClickable = false
+            if (current && (replaySec != null || destination != null)) {
+                detail.setOnClickListener {
+                    if (LiveState.currentSession.value.id != session.id) {
+                        toast("课节已切换，请重新选择节点")
+                        return@setOnClickListener
+                    }
+                    onNavigate()
+                    if (replaySec != null) {
+                        seekAndPlayAudio(replaySec)
+                        if (!LiveState.isListening.value) audioPlayerCard.requestRectangleOnScreen(
+                            Rect(0, 0, audioPlayerCard.width, audioPlayerCard.height), false
+                        )
+                    } else if (destination != null) {
+                        switchSubTab(destination)
+                        val list = if (destination == "chapters") chaptersListLayout else anchorsListLayout
+                        val view = list.findViewWithTag<View>(chapter?.id ?: anchor?.id)
+                        view?.post { view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), false) }
+                    }
+                }
+            }
+        }
+    }
+
     private fun openFullscreenMindMap() {
         val session = LiveState.currentSession.value
         val dialog = Dialog(this, R.style.Theme_ClassRadar)
@@ -2607,6 +2738,14 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             setMindNode(NoteFormatter.buildMindMap(session))
         }
+        val detail = TextView(this).apply { setPadding(dpPx(14), dpPx(8), dpPx(14), dpPx(8)) }
+        val detailScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpPx(88))
+            background = getDrawable(R.drawable.bg_input)
+            isFillViewport = true
+            addView(detail)
+        }
+        bindMindMapDetails(fullMind, detail, { session }) { dialog.dismiss() }
         val resetBtn = TextView(this).apply {
             text = "重置"
             textSize = 13f
@@ -2634,8 +2773,10 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(closeBtn)
         root.addView(topBar)
         root.addView(fullMind)
+        root.addView(detailScroll)
         dialog.setContentView(root)
         dialog.show()
+        dialog.window?.setLayout(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT)
     }
 
     private fun triggerLiveChapterNow() {
@@ -2791,6 +2932,7 @@ class MainActivity : AppCompatActivity() {
                 button.iconTint = ColorStateList.valueOf(UiStyle.BRAUN_INK)
                 button.cornerRadius = dpPx(8)
             }
+            exportPdfHandoutBtn.cornerRadius = dpPx(8)
             startFocusTimerBtn.backgroundTintList = ColorStateList.valueOf(UiStyle.braunWindowColor(this))
             startFocusTimerBtn.strokeColor = yellow
             startFocusTimerBtn.setTextColor(UiStyle.BRAUN_YELLOW)
@@ -3388,6 +3530,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderArchiveList() {
         archiveListLayout.removeAllViews()
+        archivePdfHandoutButtons.clear()
         val query = archiveSearchInput.text.toString()
         val allSessions = repo.listSessions()
         renderArchiveDashboard(allSessions)
@@ -3509,7 +3652,20 @@ class MainActivity : AppCompatActivity() {
             btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) })
             btnRow.addView(delBtn)
 
-            card.addView(btnRow)
+            val handoutBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = exportPdfHandoutBtn.text
+                textSize = 12f
+                setTextColor(getColor(R.color.home_primary))
+                if (UiStyle.isBraun(this@MainActivity)) cornerRadius = dpPx(8)
+                isEnabled = exportPdfHandoutBtn.isEnabled
+                setOnClickListener { requestPdfHandout(session) }
+            }
+            archivePdfHandoutButtons.add(handoutBtn)
+            card.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(btnRow)
+            })
+            card.addView(handoutBtn)
             archiveListLayout.addView(card)
         }
     }
@@ -3806,6 +3962,53 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent.createChooser(sendIntent, "分享课堂录音 (.wav)"))
         } catch (e: Exception) {
             toast("无法分享录音：${e.message}")
+        }
+    }
+
+    private fun updateHandoutButtons() {
+        val enabled = pendingPdfExportSessionId == null && !exportingPdfHandout
+        exportPdfHandoutBtn.isEnabled = enabled
+        archivePdfHandoutButtons.forEach { it.isEnabled = enabled }
+    }
+
+    private fun requestPdfHandout(session: ClassSession) {
+        if (pendingPdfExportSessionId != null || exportingPdfHandout) return
+        if (session.id.isBlank()) {
+            toast("当前课节无法导出，请重新打开后重试")
+            return
+        }
+        val audioName = CoreLogic.buildSafeAudioFileName(session.courseTitle, session.id)
+        pendingPdfExportSession = session
+        pendingPdfExportSessionId = session.id
+        updateHandoutButtons()
+        try {
+            createPdfHandoutLauncher.launch("${audioName.removeSuffix(".wav")}_讲义.pdf")
+        } catch (_: ActivityNotFoundException) {
+            pendingPdfExportSession = null
+            pendingPdfExportSessionId = null
+            updateHandoutButtons()
+            toast("此设备无法打开系统文件选择器")
+        }
+    }
+
+    private fun exportPdfHandout(uri: Uri, session: ClassSession) {
+        exportingPdfHandout = true
+        updateHandoutButtons()
+        lifecycleScope.launch {
+            try {
+                val pages = withContext(Dispatchers.IO) {
+                    val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("无法打开目标文件")
+                    output.use { StudySheetPdfExporter.exportSessionPdf(this@MainActivity, session, it) }
+                }
+                toast("已导出 PDF 讲义 · $pages 页")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toast("导出 PDF 讲义失败，请确认目标位置可写后重试")
+            } finally {
+                exportingPdfHandout = false
+                updateHandoutButtons()
+            }
         }
     }
 

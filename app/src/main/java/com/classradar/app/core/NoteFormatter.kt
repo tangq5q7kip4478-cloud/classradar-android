@@ -18,7 +18,8 @@ object NoteFormatter {
 
     data class MindNode(
         val title: String,
-        val children: List<MindNode> = emptyList()
+        val children: List<MindNode> = emptyList(),
+        val fullTitle: String = title
     )
 
     private val headingRegex = Regex("""^(#{1,4})\s+(.+)$""")
@@ -126,7 +127,7 @@ object NoteFormatter {
         }.trim()
 
     fun buildMindMap(session: ClassSession): MindNode {
-        val rootTitle = ellipsize(session.courseTitle.ifBlank { "本节课堂" }, 18)
+        val root = mindNode(session.courseTitle.ifBlank { "本节课堂" }, 18)
 
         if (session.summary.isNotBlank()) {
             val blocks = parseBlocks(session.summary)
@@ -137,7 +138,7 @@ object NoteFormatter {
             fun flushBranch() {
                 val t = currentTitle
                 if (!t.isNullOrBlank()) {
-                    branches.add(MindNode(ellipsize(stripLeadingEmoji(t), 16), currentLeaves.take(6)))
+                    branches.add(mindNode(stripLeadingEmoji(t), 16, currentLeaves.take(6)))
                 }
                 currentLeaves = ArrayList()
             }
@@ -152,57 +153,56 @@ object NoteFormatter {
                         if (currentTitle == null) currentTitle = "核心要点"
                         val clean = stripMarkdown(block.text)
                         if (clean.isNotBlank() && !clean.contains("课堂未提及")) {
-                            currentLeaves.add(MindNode(ellipsize(clean, 24)))
+                            currentLeaves.add(mindNode(clean, 24))
                         }
                     }
                     is NoteBlock.Checklist -> {
                         if (currentTitle == null) currentTitle = "考前复盘"
                         val clean = stripMarkdown(block.text)
                         if (clean.isNotBlank()) {
-                            currentLeaves.add(MindNode(ellipsize(clean, 24)))
+                            currentLeaves.add(mindNode(clean, 24))
                         }
                     }
                     is NoteBlock.Paragraph -> {
                         val clean = stripMarkdown(block.text)
                         if (clean.isNotBlank() && !clean.contains("课堂未提及")) {
                             if (currentTitle == null) currentTitle = "本节概览"
-                            currentLeaves.add(MindNode(ellipsize(clean, 24)))
+                            currentLeaves.add(mindNode(clean, 24))
                         }
                     }
                 }
             }
             flushBranch()
             if (branches.isNotEmpty()) {
-                return MindNode(rootTitle, branches.take(6))
+                return root.copy(children = branches.take(6))
             }
         }
 
         if (session.chapters.isNotEmpty()) {
-            val branches = session.chapters.take(6).map { ch ->
-                MindNode(
-                    title = ellipsize("${ch.timeRangeLabel} ${ch.title}", 18),
-                    children = ch.bullets.take(4).map { MindNode(ellipsize(stripMarkdown(it), 24)) }
+            return root.copy(children = session.chapters.take(6).map { chapter ->
+                mindNode(
+                    "[${chapter.timeRangeLabel}] ${chapter.title}",
+                    18,
+                    chapter.bullets.take(4).map { mindNode(stripMarkdown(it), 24) }
                 )
-            }
-            return MindNode(rootTitle, branches)
+            })
         }
 
         if (session.anchors.isNotEmpty()) {
-            val branches = session.anchors.take(6).map { a ->
-                val label = a.caption.lineSequence().firstOrNull { it.isNotBlank() } ?: CoreLogic.anchorKindLabel(a.kind)
-                MindNode(ellipsize("[${a.timeLabel}] ${stripMarkdown(label)}", 20))
-            }
-            return MindNode(rootTitle, branches)
+            return root.copy(children = session.anchors.take(6).map { anchor ->
+                val label = anchor.caption.ifBlank { CoreLogic.anchorKindLabel(anchor.kind) }
+                mindNode("[${anchor.timeLabel}] ${stripMarkdown(label)}", 20)
+            })
         }
 
-        return MindNode(
-            rootTitle,
-            listOf(
-                MindNode("实时字幕与抓图", listOf(MindNode("开始听课后自动构建"))),
-                MindNode("即时小结 / AI 纪要", listOf(MindNode("生成后自动展开整课脑图")))
-            )
-        )
+        return root.copy(children = listOf(
+            MindNode("实时字幕与抓图", listOf(MindNode("开始听课后自动构建"))),
+            MindNode("即时小结 / AI 纪要", listOf(MindNode("生成后自动展开整课脑图")))
+        ))
     }
+
+    private fun mindNode(title: String, maxChars: Int, children: List<MindNode> = emptyList()): MindNode =
+        MindNode(ellipsize(title, maxChars), children, fullTitle = title)
 
     private fun stripLeadingEmoji(text: String): String =
         text.replace(Regex("""^[\p{So}\p{Cn}\uFE0F\s]+"""), "").trim().ifBlank { text }

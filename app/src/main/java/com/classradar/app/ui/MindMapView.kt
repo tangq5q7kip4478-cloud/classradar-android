@@ -12,6 +12,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import com.classradar.app.core.NoteFormatter.MindNode
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -22,14 +23,19 @@ class MindMapView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private data class LaidNode(
-        val title: String,
-        val depth: Int,
+        val node: MindNode,
+        val path: List<Int>,
         val x: Float,
         val y: Float,
         val width: Float,
         val height: Float,
         val children: List<LaidNode>
-    )
+    ) {
+        val depth: Int get() = path.size
+        val canCollapse: Boolean get() = depth == 1 && node.children.isNotEmpty()
+    }
+
+    var onNodeTapped: ((title: String, depth: Int, collapsed: Boolean?) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
     private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -148,10 +154,17 @@ class MindMapView @JvmOverloads constructor(
         color = if (night) Color.argb(28, 46, 184, 160) else Color.argb(26, 24, 102, 91)
     }
 
+    private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        color = if (isBraun) UiStyle.BRAUN_YELLOW else if (night) 0xFFA8BE30.toInt() else 0xFF5B6F00.toInt()
+    }
     private val rect = RectF()
     private val curve = Path()
     private var rootNode: MindNode? = null
     private var laidRoot: LaidNode? = null
+    private var selectedPath: List<Int>? = null
+    private val collapsedBranches = mutableSetOf<Int>()
     private var treeWidth = 0f
     private var treeHeight = 0f
 
@@ -161,6 +174,13 @@ class MindMapView @JvmOverloads constructor(
     private var lastTouchX = 0f
     private var lastTouchY = 0f
     private var dragging = false
+    private var singlePointerGesture = false
+    private var tappedNode: LaidNode? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+
+    init {
+        isClickable = true
+    }
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -175,13 +195,16 @@ class MindMapView @JvmOverloads constructor(
                 return true
             }
         }
-    )
+    ).apply { isQuickScaleEnabled = false }
 
-    fun setMindNode(node: MindNode) {
-        if (rootNode == node) return
+    fun setMindNode(node: MindNode): Boolean {
+        if (rootNode == node) return false
         rootNode = node
+        selectedPath = null
+        collapsedBranches.clear()
         rebuildLayout()
         resetViewport()
+        return true
     }
 
     fun resetViewport() {
@@ -210,23 +233,74 @@ class MindMapView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(true)
                 lastTouchX = event.x
                 lastTouchY = event.y
-                dragging = true
+                dragging = false
+                singlePointerGesture = true
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (!scaleDetector.isInProgress && dragging) {
-                    panX += event.x - lastTouchX
-                    panY += event.y - lastTouchY
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                singlePointerGesture = false
+                dragging = false
+            }
+            MotionEvent.ACTION_POINTER_UP -> if (event.pointerCount == 2) {
+                val remaining = 1 - event.actionIndex
+                lastTouchX = event.getX(remaining)
+                lastTouchY = event.getY(remaining)
+            }
+            MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
+                val dx = event.x - lastTouchX
+                val dy = event.y - lastTouchY
+                if (dragging || dx * dx + dy * dy > touchSlop * touchSlop) {
+                    dragging = true
+                    panX += dx
+                    panY += dy
                     lastTouchX = event.x
                     lastTouchY = event.y
                     invalidate()
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                dragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
+                val dx = event.x - lastTouchX
+                val dy = event.y - lastTouchY
+                if (event.actionMasked == MotionEvent.ACTION_UP && singlePointerGesture && !dragging &&
+                    dx * dx + dy * dy <= touchSlop * touchSlop
+                ) {
+                    tappedNode = laidRoot?.let { hitNode(it, (event.x - panX) / scaleFactor, (event.y - panY) / scaleFactor) }
+                    if (tappedNode != null) performClick()
+                }
+                dragging = false
+                singlePointerGesture = false
             }
         }
         return true
+    }
+
+    override fun performClick(): Boolean {
+        val handled = super.performClick()
+        val node = tappedNode.also { tappedNode = null } ?: return handled
+        val wasSelected = selectedPath == node.path
+        selectedPath = node.path
+        val collapsed = if (node.canCollapse) {
+            val branch = node.path.first()
+            if (wasSelected) {
+                if (!collapsedBranches.add(branch)) collapsedBranches.remove(branch)
+                rebuildLayout()
+                // Keep the branch under the finger without resetting the user's zoom or pan.
+                val updated = laidRoot?.children?.getOrNull(branch)
+                if (updated != null) panY += (node.y - updated.y) * scaleFactor
+            }
+            branch in collapsedBranches
+        } else null
+        invalidate()
+        onNodeTapped?.invoke(node.node.fullTitle, node.depth, collapsed)
+        return true
+    }
+
+    private fun hitNode(node: LaidNode, x: Float, y: Float): LaidNode? {
+        if (x in node.x..(node.x + node.width) && y in node.y..(node.y + node.height)) return node
+        for (child in node.children) {
+            hitNode(child, x, y)?.let { return it }
+        }
+        return null
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -257,7 +331,13 @@ class MindMapView @JvmOverloads constructor(
             val midX = (x1 + x2) / 2f
             curve.reset()
             curve.moveTo(x1, y1)
-            curve.cubicTo(midX, y1, midX, y2, x2, y2)
+            if (isBraun) {
+                curve.lineTo(midX, y1)
+                curve.lineTo(midX, y2)
+                curve.lineTo(x2, y2)
+            } else {
+                curve.cubicTo(midX, y1, midX, y2, x2, y2)
+            }
             canvas.drawPath(curve, linkPaint)
             drawLinks(canvas, child)
         }
@@ -265,7 +345,7 @@ class MindMapView @JvmOverloads constructor(
 
     private fun drawNodes(canvas: Canvas, node: LaidNode) {
         rect.set(node.x, node.y, node.x + node.width, node.y + node.height)
-        val radius = when (node.depth) {
+        val radius = if (isBraun) 3f * density else when (node.depth) {
             0 -> 14f * density
             1 -> 11f * density
             else -> 9f * density
@@ -282,11 +362,23 @@ class MindMapView @JvmOverloads constructor(
             }
         }
 
+        if (node.path == selectedPath) {
+            rect.inset(-3f * density, -3f * density)
+            canvas.drawRoundRect(rect, radius, radius, selectionPaint)
+        }
+
         val tp = paintForDepth(node.depth)
         val fm = tp.fontMetrics
         val baseline = node.y + node.height / 2f - (fm.ascent + fm.descent) / 2f
         val padH = if (node.depth == 0) 12f * density else 9f * density
-        canvas.drawText(node.title, node.x + padH, baseline, tp)
+        canvas.drawText(node.node.title, node.x + padH, baseline, tp)
+        if (node.canCollapse) {
+            val x = node.x + node.width - 13f * density
+            val y = node.y + node.height / 2f
+            val half = 3f * density
+            canvas.drawLine(x - half, y, x + half, y, linkPaint)
+            if (node.children.isEmpty()) canvas.drawLine(x, y - half, x, y + half, linkPaint)
+        }
 
         for (child in node.children) {
             drawNodes(canvas, child)
@@ -309,48 +401,48 @@ class MindMapView @JvmOverloads constructor(
         val hGap = 34f * density
         val vGap = 10f * density
 
-        fun measureNode(node: MindNode, depth: Int): Pair<Float, Float> {
-            val tp = paintForDepth(depth)
-            val padH = if (depth == 0) 12f * density else 9f * density
-            val w = tp.measureText(node.title) + padH * 2f
-            val h = when (depth) {
-                0 -> 34f * density
-                1 -> 30f * density
-                else -> 26f * density
-            }
-            return w to h
+        fun nodeHeight(depth: Int): Float = when (depth) {
+            0 -> 34f * density
+            1 -> 30f * density
+            else -> 26f * density
         }
 
-        fun subtreeHeight(node: MindNode, depth: Int): Float {
-            val (_, ownH) = measureNode(node, depth)
-            if (node.children.isEmpty()) return ownH
-            val childTotal = node.children.sumOf { subtreeHeight(it, depth + 1).toDouble() }.toFloat() +
-                vGap * (node.children.size - 1)
-            return max(ownH, childTotal)
+        fun visibleChildren(node: MindNode, path: List<Int>): List<MindNode> =
+            if (path.size == 1 && path.first() in collapsedBranches) emptyList() else node.children
+
+        fun subtreeHeight(node: MindNode, path: List<Int>): Float {
+            val children = visibleChildren(node, path)
+            val ownHeight = nodeHeight(path.size)
+            if (children.isEmpty()) return ownHeight
+            val childTotal = children.mapIndexed { index, child -> subtreeHeight(child, path + index) }.sum() +
+                vGap * (children.size - 1)
+            return max(ownHeight, childTotal)
         }
 
         var maxRight = 0f
-        fun place(node: MindNode, depth: Int, x: Float, topY: Float): LaidNode {
-            val (w, h) = measureNode(node, depth)
-            val totalH = subtreeHeight(node, depth)
+        fun place(node: MindNode, path: List<Int>, x: Float, topY: Float, totalH: Float): LaidNode {
+            val depth = path.size
+            val padH = if (depth == 0) 12f * density else 9f * density
+            val affordance = if (depth == 1 && node.children.isNotEmpty()) 16f * density else 0f
+            val w = paintForDepth(depth).measureText(node.title) + padH * 2f + affordance
+            val h = nodeHeight(depth)
             val nodeY = topY + (totalH - h) / 2f
             maxRight = max(maxRight, x + w)
 
-            val placedChildren = ArrayList<LaidNode>(node.children.size)
-            if (node.children.isNotEmpty()) {
-                val childHeights = node.children.map { subtreeHeight(it, depth + 1) }
-                val childrenSum = childHeights.sum() + vGap * (node.children.size - 1)
-                var cy = topY + (totalH - childrenSum) / 2f
-                node.children.forEachIndexed { idx, ch ->
-                    placedChildren.add(place(ch, depth + 1, x + w + hGap, cy))
-                    cy += childHeights[idx] + vGap
+            val children = visibleChildren(node, path)
+            val childHeights = children.mapIndexed { index, child -> subtreeHeight(child, path + index) }
+            val childrenSum = childHeights.sum() + vGap * (children.size - 1).coerceAtLeast(0)
+            var cy = topY + (totalH - childrenSum) / 2f
+            val placedChildren = children.mapIndexed { index, child ->
+                place(child, path + index, x + w + hGap, cy, childHeights[index]).also {
+                    cy += childHeights[index] + vGap
                 }
             }
-            return LaidNode(node.title, depth, x, nodeY, w, h, placedChildren)
+            return LaidNode(node, path, x, nodeY, w, h, placedChildren)
         }
 
-        val totalH = subtreeHeight(root, 0)
-        laidRoot = place(root, 0, 8f * density, 8f * density)
+        val totalH = subtreeHeight(root, emptyList())
+        laidRoot = place(root, emptyList(), 8f * density, 8f * density, totalH)
         treeWidth = maxRight + 16f * density
         treeHeight = totalH + 16f * density
     }

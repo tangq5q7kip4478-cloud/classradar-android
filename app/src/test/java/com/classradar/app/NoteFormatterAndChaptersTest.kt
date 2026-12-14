@@ -85,6 +85,19 @@ class NoteFormatterAndChaptersTest {
     }
 
     @Test
+    fun mindMapRetainsFullTextAndTimestampsBeyondTheDisplayLimit() {
+        val title = "编译器前端与抽象语法树生成过程的课堂研讨"
+        val leaf = "语法分析得到的抽象语法树可以保留完整节点内容并指向录音 [03:25]"
+        val session = ClassSession("s-map", title, "", "", summary = "## 语法分析\n- $leaf")
+        val tree = NoteFormatter.buildMindMap(session)
+        assertTrue(tree.title.endsWith("…"))
+        assertEquals(title, tree.fullTitle)
+        val node = tree.children.single().children.single()
+        assertTrue(node.title.endsWith("…"))
+        assertEquals(leaf, node.fullTitle)
+    }
+
+    @Test
     fun templatesFollowUpPromptAndWavHeaderAreConsistent() {
         for (tpl in CoreLogic.ALL_TEMPLATES) {
             val (sys, _) = CoreLogic.buildSummaryPrompt("微积分", "[00:10] 极限定义", "", template = tpl)
