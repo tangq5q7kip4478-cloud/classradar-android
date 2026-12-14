@@ -23,23 +23,22 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.classradar.app.R
+import com.classradar.app.core.BoardOcclusionEngine
+import com.classradar.app.core.BoardOcclusionEngine.OcclusionBox
+import com.classradar.app.ui.BoardAnnotateCanvasView.ToolMode
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
-/**
- * 全屏沉浸式板书批注画室：加载图片 -> 手写批注 -> JPEG 写回原路径。
- */
 object BoardAnnotateDialog {
+    private const val MAX_SIDECAR_BYTES = 1_048_576L
 
     fun show(context: Context, imagePath: String, title: String, onSaved: () -> Unit) {
-        val source = decodeSampledBitmap(imagePath, 1800)
-        if (source == null) {
-            Toast.makeText(context, "图片加载失败", Toast.LENGTH_SHORT).show()
-            return
-        }
-
         val dialog = Dialog(context, R.style.Theme_ClassRadar)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val main = Handler(Looper.getMainLooper())
 
         val density = context.resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
@@ -59,11 +58,7 @@ object BoardAnnotateDialog {
         }
 
         val canvasView = BoardAnnotateCanvasView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
         fun pillButton(label: String, bgColor: Int, foreground: Int, onClick: () -> Unit): TextView =
@@ -73,17 +68,14 @@ object BoardAnnotateDialog {
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setTextColor(foreground)
-                background = roundedBox(
-                    context,
-                    bgColor,
-                    if (braun) 6f else 10f,
-                    if (bgColor == primary) null else border,
-                    1f
-                )
+                background = roundedBox(context, bgColor, if (braun) 6f else 10f, if (bgColor == primary) null else border)
                 setPadding(dp(12), dp(7), dp(12), dp(7))
-                isClickable = true
                 setOnClickListener { onClick() }
             }
+
+        fun rowParams(startDp: Int = 0): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(startDp) }
 
         val topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -99,11 +91,7 @@ object BoardAnnotateDialog {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-            ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(8)
                 marginEnd = dp(8)
             }
@@ -111,61 +99,11 @@ object BoardAnnotateDialog {
         val undoBtn = pillButton("撤销", card, ink) { canvasView.undo() }
         val clearBtn = pillButton("清空", card, ink) { canvasView.clearStrokes() }
         val saveBtn = pillButton("保存", primary, onPrimary) {}
-        saveBtn.setOnClickListener {
-            if (!canvasView.hasChanges()) {
-                dialog.dismiss()
-                return@setOnClickListener
-            }
-            val rendered = canvasView.renderAnnotatedBitmap()
-            if (rendered == null) {
-                Toast.makeText(context, "暂无可保存的批注", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            saveBtn.isEnabled = false
-            Thread {
-                val ok = try {
-                    FileOutputStream(File(imagePath)).use { output ->
-                        rendered.compress(Bitmap.CompressFormat.JPEG, 90, output)
-                    }
-                } catch (_: Throwable) {
-                    false
-                } finally {
-                    if (!rendered.isRecycled) rendered.recycle()
-                }
-                Handler(Looper.getMainLooper()).post {
-                    if (ok) {
-                        dialog.dismiss()
-                        onSaved()
-                    } else {
-                        saveBtn.isEnabled = true
-                        Toast.makeText(context, "保存失败，请重试", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }.start()
-        }
-
-        fun rowParams(startDp: Int): LinearLayout.LayoutParams =
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(startDp) }
-
         topBar.addView(cancelBtn)
         topBar.addView(titleView)
         topBar.addView(undoBtn, rowParams(6))
         topBar.addView(clearBtn, rowParams(6))
         topBar.addView(saveBtn, rowParams(6))
-
-        val toolButtons = ArrayList<Pair<BoardAnnotateCanvasView.ToolMode, TextView>>()
-        fun toolButton(label: String): TextView = TextView(context).apply {
-            text = label
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setTextColor(ink)
-            setPadding(dp(9), dp(8), dp(9), dp(8))
-            isClickable = true
-        }
 
         val toolbarWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -175,89 +113,236 @@ object BoardAnnotateDialog {
         val toolbar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox(context, card, if (braun) 9f else 22f, border, 1f)
+            background = roundedBox(context, card, if (braun) 9f else 22f, border)
             setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        fun toolButton(label: String): TextView = TextView(context).apply {
+            text = label
+            textSize = 11.5f
+            maxLines = 1
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = roundedBox(context, card, toolRadius, border)
         }
 
         val tools = listOf(
-            BoardAnnotateCanvasView.ToolMode.HIGHLIGHT to "🖍 荧光",
-            BoardAnnotateCanvasView.ToolMode.RED_PEN to "🔴 红笔",
-            BoardAnnotateCanvasView.ToolMode.BLUE_PEN to "🔵 蓝笔",
-            BoardAnnotateCanvasView.ToolMode.PAN to "✋ 移动"
+            ToolMode.HIGHLIGHT to "🖍 荧光",
+            ToolMode.RED_PEN to "🔴 红笔",
+            ToolMode.BLUE_PEN to "🔵 蓝笔",
+            ToolMode.RECT to "▭ 方框",
+            ToolMode.ARROW to "↗ 箭头",
+            ToolMode.OCCLUDE to "🙈 遮挡",
+            ToolMode.QUIZ to "👁 背诵自测",
+            ToolMode.PAN to "✋ 移动"
         )
-        tools.forEachIndexed { index, pair ->
-            val button = toolButton(pair.second)
-            toolButtons.add(pair.first to button)
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                if (index > 0) marginStart = dp(4)
-            }
-            toolbar.addView(button, params)
+        val toolButtons = tools.mapIndexed { index, (mode, label) ->
+            val button = toolButton(label)
+            if (mode == ToolMode.OCCLUDE) button.tooltipText = "拖动创建遮挡；按住再拖动可平移"
+            toolbar.addView(button, rowParams(if (index == 0) 0 else 4))
+            mode to button
         }
-
-        fun applyTool(mode: BoardAnnotateCanvasView.ToolMode) {
-            canvasView.setToolMode(mode)
-            for ((buttonMode, button) in toolButtons) {
-                val selected = buttonMode == mode
-                button.background = roundedBox(
-                    context,
-                    if (selected) primary else card,
-                    toolRadius,
-                    if (selected) primary else border,
-                    1f
-                )
-                button.setTextColor(if (selected) onPrimary else ink)
-            }
+        val undoOcclusionBtn = toolButton("撤销遮挡").apply {
+            setOnClickListener { canvasView.undoOcclusion() }
         }
-
-        for ((mode, button) in toolButtons) {
-            button.setOnClickListener { applyTool(mode) }
-        }
-
         val resetBtn = toolButton("1:1").apply {
             setOnClickListener { canvasView.resetZoom() }
-            background = roundedBox(context, card, toolRadius, border, 1f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(4) }
         }
-        toolbar.addView(resetBtn)
-
+        toolbar.addView(undoOcclusionBtn, rowParams(4))
+        toolbar.addView(resetBtn, rowParams(4))
         toolbarWrap.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(toolbar)
         })
 
+        val reviewRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(4), dp(12), 0)
+        }
+        val reviewStatus = TextView(context).apply {
+            textSize = 12f
+            setTextColor(ink)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val hideAllBtn = pillButton("全部盖住", card, ink) { canvasView.setAllOcclusionsRevealed(false) }
+        val revealAllBtn = pillButton("全部掀开", card, ink) { canvasView.setAllOcclusionsRevealed(true) }
+        reviewRow.addView(reviewStatus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        reviewRow.addView(hideAllBtn, rowParams(6))
+        reviewRow.addView(revealAllBtn, rowParams(6))
+
+        var selectedMode = ToolMode.HIGHLIGHT
+        var busy = true
+        fun updateReview(boxes: List<OcclusionBox>) {
+            val hidden = BoardOcclusionEngine.countHidden(boxes)
+            reviewRow.visibility = if (boxes.isNotEmpty() || selectedMode == ToolMode.QUIZ) View.VISIBLE else View.GONE
+            reviewStatus.text = "已掀开 ${boxes.size - hidden} / ${boxes.size} 处"
+            hideAllBtn.isEnabled = !busy && hidden < boxes.size
+            revealAllBtn.isEnabled = !busy && hidden > 0
+            undoOcclusionBtn.isEnabled = !busy && boxes.isNotEmpty()
+            for (button in listOf(hideAllBtn, revealAllBtn, undoOcclusionBtn)) {
+                button.alpha = if (button.isEnabled) 1f else 0.55f
+            }
+        }
+        canvasView.onOcclusionChanged = ::updateReview
+
+        fun applyTool(mode: ToolMode) {
+            selectedMode = mode
+            canvasView.setToolMode(mode)
+            for ((buttonMode, button) in toolButtons) {
+                val selected = buttonMode == mode
+                button.isSelected = selected
+                button.background = roundedBox(context, if (selected) primary else card, toolRadius, if (selected) primary else border)
+                button.setTextColor(if (selected) onPrimary else ink)
+            }
+            updateReview(canvasView.getOcclusionBoxes())
+        }
+        for ((mode, button) in toolButtons) button.setOnClickListener { applyTool(mode) }
+
+        fun setBusy(value: Boolean) {
+            busy = value
+            for (view in listOf(canvasView, undoBtn, clearBtn, saveBtn, resetBtn) + toolButtons.map { it.second }) {
+                view.isEnabled = !value
+            }
+            updateReview(canvasView.getOcclusionBoxes())
+        }
+
         root.addView(topBar)
         root.addView(canvasView)
+        root.addView(reviewRow)
         root.addView(toolbarWrap)
-
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)
+        var source: Bitmap? = null
         dialog.setOnDismissListener {
             canvasView.visibility = View.GONE
-            if (!source.isRecycled) source.recycle()
+            source?.recycle()
+            source = null
         }
+        applyTool(ToolMode.HIGHLIGHT)
+        setBusy(true)
         dialog.show()
         dialog.window?.apply {
-            setLayout(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT
-            )
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             WindowInsetsControllerCompat(this, decorView).apply {
                 systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 hide(WindowInsetsCompat.Type.systemBars())
             }
-            statusBarColor = chrome
-            navigationBarColor = chrome
         }
 
-        canvasView.setBitmap(source)
-        applyTool(BoardAnnotateCanvasView.ToolMode.HIGHLIGHT)
+        Thread {
+            val image = runCatching {
+                val rootDir = File(context.filesDir, "captures").canonicalFile
+                val file = File(imagePath).canonicalFile
+                check(file.path.startsWith(rootDir.path + File.separator) && file.isFile)
+                file
+            }.getOrNull()
+            val decoded = image?.let { decodeSampledBitmap(it.path, 1800) }
+            val boxes = if (image != null && decoded != null) loadOcclusions(image) else emptyList()
+            main.post {
+                if (!dialog.isShowing) {
+                    decoded?.recycle()
+                    return@post
+                }
+                if (image == null || decoded == null) {
+                    dialog.dismiss()
+                    Toast.makeText(context, "图片加载失败", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                source = decoded
+                canvasView.setBitmap(decoded)
+                canvasView.setOcclusionBoxes(boxes)
+                setBusy(false)
+
+                saveBtn.setOnClickListener {
+                    if (!canvasView.hasChanges()) {
+                        dialog.dismiss()
+                        return@setOnClickListener
+                    }
+                    val bitmapChanged = canvasView.hasBitmapChanges()
+                    val rendered = if (bitmapChanged) canvasView.renderAnnotatedBitmap() else null
+                    if (bitmapChanged && rendered == null) {
+                        Toast.makeText(context, "暂无可保存的批注", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val latest = canvasView.getOcclusionBoxes()
+                    setBusy(true)
+                    cancelBtn.isEnabled = false
+                    dialog.setCancelable(false)
+                    Thread {
+                        val ok = try {
+                            saveChanges(image, rendered, latest)
+                            true
+                        } catch (_: Exception) {
+                            false
+                        } finally {
+                            rendered?.recycle()
+                        }
+                        main.post saveResult@{
+                            if (!dialog.isShowing) return@saveResult
+                            if (ok) {
+                                dialog.dismiss()
+                                onSaved()
+                            } else {
+                                setBusy(false)
+                                cancelBtn.isEnabled = true
+                                dialog.setCancelable(true)
+                                Toast.makeText(context, "保存失败，请重试", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }.start()
+                }
+            }
+        }.start()
+    }
+
+    private fun sidecarFile(image: File): File = File("${image.path}.occ.json").also { sidecar ->
+        check(!Files.isSymbolicLink(sidecar.toPath()) && sidecar.canonicalFile == sidecar)
+    }
+
+    private fun loadOcclusions(image: File): List<OcclusionBox> = runCatching {
+        val file = sidecarFile(image)
+        if (file.isFile && file.length() <= MAX_SIDECAR_BYTES) {
+            BoardOcclusionEngine.fromJson(file.readText())
+        } else {
+            emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveChanges(image: File, rendered: Bitmap?, boxes: List<OcclusionBox>) {
+        check(image.isFile && image.canonicalFile == image)
+        val sidecar = sidecarFile(image)
+        val imageTemp = rendered?.let { File.createTempFile("board-", ".jpg", image.parentFile) }
+        try {
+            if (rendered != null && imageTemp != null) {
+                FileOutputStream(imageTemp).use {
+                    check(rendered.compress(Bitmap.CompressFormat.JPEG, 90, it))
+                    it.fd.sync()
+                }
+            }
+            if (boxes.isEmpty()) {
+                check(!sidecar.exists() || sidecar.isFile)
+                Files.deleteIfExists(sidecar.toPath())
+            } else {
+                val bytes = BoardOcclusionEngine.toJson(boxes).toByteArray(Charsets.UTF_8)
+                check(bytes.size <= MAX_SIDECAR_BYTES)
+                val temp = File.createTempFile("board-", ".json", image.parentFile)
+                try {
+                    FileOutputStream(temp).use {
+                        it.write(bytes)
+                        it.fd.sync()
+                    }
+                    Files.move(temp.toPath(), sidecar.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                } finally {
+                    temp.delete()
+                }
+            }
+            if (imageTemp != null) Files.move(imageTemp.toPath(), image.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            imageTemp?.delete()
+        }
     }
 
     private fun decodeSampledBitmap(path: String, maxSide: Int): Bitmap? {
@@ -267,36 +352,24 @@ object BoardAnnotateDialog {
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
             val longest = maxOf(bounds.outWidth, bounds.outHeight)
-            while (longest / sample > maxSide) {
-                sample *= 2
-            }
-            BitmapFactory.decodeFile(
-                path,
-                BitmapFactory.Options().apply { inSampleSize = sample }
-            )
-        } catch (_: Throwable) {
+            while (longest / sample > maxSide) sample *= 2
+            BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
             null
         }
     }
 
     private fun color(context: Context, resId: Int): Int = ContextCompat.getColor(context, resId)
 
-    private fun roundedBox(
-        context: Context,
-        fill: Int,
-        radiusDp: Float,
-        stroke: Int?,
-        strokeDp: Float
-    ): GradientDrawable {
+    private fun roundedBox(context: Context, fill: Int, radiusDp: Float, stroke: Int?): GradientDrawable {
         val density = context.resources.displayMetrics.density
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusDp * density
             setColor(fill)
-            if (stroke != null && strokeDp > 0f) {
-                setStroke((strokeDp * density).toInt().coerceAtLeast(1), stroke)
-            }
+            stroke?.let { setStroke(density.toInt().coerceAtLeast(1), it) }
         }
     }
-
 }
