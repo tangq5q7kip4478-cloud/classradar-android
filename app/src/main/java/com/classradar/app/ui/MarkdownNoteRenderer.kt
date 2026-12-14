@@ -1,7 +1,6 @@
 package com.classradar.app.ui
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -17,6 +16,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import com.classradar.app.R
 import com.classradar.app.core.NoteFormatter
 import com.classradar.app.core.NoteFormatter.NoteBlock
 import kotlin.math.roundToInt
@@ -36,12 +37,8 @@ object MarkdownNoteRenderer {
         val onPrimary: Int
     )
 
-    private fun isNight(context: Context): Boolean =
-        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-
     private fun palette(context: Context): Palette {
-        val night = isNight(context)
+        val night = UiStyle.isNight(context)
         if (UiStyle.isBraun(context)) {
             return if (night) {
                 Palette(
@@ -50,9 +47,9 @@ object MarkdownNoteRenderer {
                     primary = Color.parseColor("#EDEBE6"),
                     muted = Color.parseColor("#A9A7A1"),
                     headingBg = Color.parseColor("#2E2E2B"),
-                    codeBg = Color.parseColor("#151514"),
+                    codeBg = UiStyle.braunWindowColor(context),
                     codeInk = Color.parseColor("#EDEBE6"),
-                    checkBorder = Color.parseColor("#52514D"),
+                    checkBorder = Color.parseColor("#706E67"),
                     checkFill = Color.parseColor("#1C1C1B"),
                     onPrimary = Color.parseColor("#1C1C1B")
                 )
@@ -61,43 +58,43 @@ object MarkdownNoteRenderer {
                     ink = Color.parseColor("#222221"),
                     inkSecondary = Color.parseColor("#5C5B57"),
                     primary = Color.parseColor("#222221"),
-                    muted = Color.parseColor("#8E8C86"),
+                    muted = Color.parseColor("#5C5B57"),
                     headingBg = Color.parseColor("#E8E6DF"),
-                    codeBg = Color.parseColor("#E3E0D9"),
-                    codeInk = Color.parseColor("#222221"),
-                    checkBorder = Color.parseColor("#A8A59E"),
+                    codeBg = UiStyle.braunWindowColor(context),
+                    codeInk = Color.parseColor("#EDEBE6"),
+                    checkBorder = Color.parseColor("#827F77"),
                     checkFill = Color.WHITE,
                     onPrimary = Color.WHITE
                 )
             }
         }
         return if (night) {
-        Palette(
-            ink = Color.parseColor("#EFEFE8"),
-            inkSecondary = Color.parseColor("#C9C8BE"),
-            primary = Color.parseColor("#A8BE30"),
-            muted = Color.parseColor("#9D9D93"),
-            headingBg = Color.parseColor("#252A1B"),
-            codeBg = Color.parseColor("#1C1E17"),
-            codeInk = Color.parseColor("#D1E043"),
-            checkBorder = Color.parseColor("#484C3D"),
-            checkFill = Color.parseColor("#151612"),
-            onPrimary = Color.parseColor("#151612")
-        )
-    } else {
-        Palette(
-            ink = Color.parseColor("#292929"),
-            inkSecondary = Color.parseColor("#4E4D4B"),
-            primary = Color.parseColor("#5B6F00"),
-            muted = Color.parseColor("#72726E"),
-            headingBg = Color.parseColor("#F2F6E1"),
-            codeBg = Color.parseColor("#F2F2EC"),
-            codeInk = Color.parseColor("#434625"),
-            checkBorder = Color.parseColor("#B8B5A6"),
-            checkFill = Color.WHITE,
-            onPrimary = Color.WHITE
-        )
-    }
+            Palette(
+                ink = Color.parseColor("#EFEFE8"),
+                inkSecondary = Color.parseColor("#C9C8BE"),
+                primary = Color.parseColor("#A8BE30"),
+                muted = Color.parseColor("#9D9D93"),
+                headingBg = Color.parseColor("#252A1B"),
+                codeBg = Color.parseColor("#1C1E17"),
+                codeInk = Color.parseColor("#D1E043"),
+                checkBorder = Color.parseColor("#6C705E"),
+                checkFill = Color.parseColor("#151612"),
+                onPrimary = Color.parseColor("#151612")
+            )
+        } else {
+            Palette(
+                ink = Color.parseColor("#292929"),
+                inkSecondary = Color.parseColor("#4E4D4B"),
+                primary = Color.parseColor("#5B6F00"),
+                muted = Color.parseColor("#72726E"),
+                headingBg = Color.parseColor("#F2F6E1"),
+                codeBg = Color.parseColor("#F2F2EC"),
+                codeInk = Color.parseColor("#434625"),
+                checkBorder = Color.parseColor("#827F72"),
+                checkFill = Color.WHITE,
+                onPrimary = Color.WHITE
+            )
+        }
     }
 
     fun render(
@@ -199,6 +196,7 @@ object MarkdownNoteRenderer {
         }
 
         val tv = TextView(context).apply {
+            ViewCompat.setAccessibilityHeading(this, true)
             text = formatInline(context, block.text)
             setTextColor(colors.ink)
             textSize = if (block.level <= 2) 15.5f else 14.5f
@@ -261,7 +259,7 @@ object MarkdownNoteRenderer {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
             if (onToggleChecklist != null) {
-                isClickable = true
+                minimumHeight = dp(context, 48)
                 isFocusable = true
                 setOnClickListener { onToggleChecklist(block.lineIndex) }
             }
@@ -298,6 +296,12 @@ object MarkdownNoteRenderer {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
+        row.contentDescription = context.getString(
+            if (block.checked) R.string.note_task_done else R.string.note_task_open, label.text
+        )
+        row.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        box.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        label.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         row.addView(box)
         row.addView(label)
         return row

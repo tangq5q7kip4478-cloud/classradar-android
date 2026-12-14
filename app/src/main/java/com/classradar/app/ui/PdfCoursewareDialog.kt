@@ -174,7 +174,7 @@ class PdfCoursewareDialog(
 
                 override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    if (dragging) position.text = "P. ${progress + 1} / $total"
+                    if (dragging) position.text = context.getString(R.string.pdf_page_position, progress + 1, total)
                     else browse(progress + 1)
                 }
 
@@ -242,10 +242,10 @@ class PdfCoursewareDialog(
         autoMarked = false
         seek.max = total - 1
         seek.progress = number - 1
-        position.text = "P. $number / $total"
+        position.text = context.getString(R.string.pdf_page_position, number, total)
         setEnabled(previous, number > 1)
         setEnabled(next, number < total)
-        status.text = "正在加载第 $number 页…"
+        status.text = context.getString(R.string.pdf_page_loading, number)
         status.visibility = View.VISIBLE
         updateActions()
         updateTimeline(LiveState.currentSession.value)
@@ -255,7 +255,7 @@ class PdfCoursewareDialog(
 
     private fun updateTimeline(current: ClassSession) {
         val summary = PdfSlideSyncEngine.summarizeCoverage(total, current.anchors)
-        coverage.text = "已锚定 ${summary.anchoredPages}/$total 页 · ${summary.coveragePercent}%"
+        coverage.text = context.getString(R.string.pdf_page_coverage, summary.anchoredPages, total, summary.coveragePercent)
         val marks = PdfSlideSyncEngine.buildPageTimelineIndex(current.anchors)[pageNum].orEmpty()
         times.removeAllViews()
         if (marks.isEmpty()) times.addView(label("暂无锚点", 12f, muted))
@@ -432,9 +432,13 @@ class PdfCoursewareDialog(
         private var zoom = 1f
         private var offsetX = 0f
         private var offsetY = 0f
+        private var singleTap = false
         private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
-            override fun onSingleTapUp(e: MotionEvent) = performClick()
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                singleTap = true
+                return true
+            }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
                 offsetX -= dx
                 offsetY -= dy
@@ -452,7 +456,14 @@ class PdfCoursewareDialog(
             }
         }
 
-        override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            singleTap = false
+            val handled = gestures.onTouchEvent(event)
+            if (singleTap) performClick()
+            return handled
+        }
+
+        override fun performClick(): Boolean = super.performClick()
 
         fun showPage(bitmap: Bitmap, page: Int) {
             contentDescription = "课件第 $page 页，轻触切换缩放"

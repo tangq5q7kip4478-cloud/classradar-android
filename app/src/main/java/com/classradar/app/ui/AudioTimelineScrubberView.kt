@@ -7,11 +7,18 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.SeekBar
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.RangeInfoCompat
 import com.classradar.app.R
 import com.classradar.app.core.SilenceSkipEngine.SilenceSpan
 import kotlin.math.cos
@@ -87,7 +94,8 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
     private var dragging = false
 
     init {
-        isClickable = true
+        isFocusable = true
+        contentDescription = context.getString(R.string.audio_timeline)
         generatePlaceholder()
     }
 
@@ -282,7 +290,7 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
                 dragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 onScrubbingChanged?.invoke(positionMs, false)
-                onSeekCommitted?.invoke(positionMs)
+                performClick()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -293,6 +301,63 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        if (durationMs <= 0) return super.performClick()
+        super.performClick()
+        onSeekCommitted?.invoke(positionMs)
+        return true
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = SeekBar::class.java.name
+        if (durationMs > 0) {
+            AccessibilityNodeInfoCompat.wrap(info).rangeInfo = RangeInfoCompat(
+                RangeInfoCompat.RANGE_TYPE_INT, 0f, durationMs.toFloat(), positionMs.toFloat()
+            )
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS)
+            if (positionMs > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            if (positionMs < durationMs) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (durationMs <= 0) return super.performAccessibilityAction(action, arguments)
+        val position = when (action) {
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id -> {
+                val progress = arguments?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, Float.NaN)
+                if (progress == null || !progress.isFinite()) return false
+                progress.roundToInt()
+            }
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id ->
+                (positionMs.toLong() + seekStep).coerceAtMost(durationMs.toLong()).toInt()
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id -> positionMs - seekStep
+            else -> return super.performAccessibilityAction(action, arguments)
+        }
+        return seekTo(position)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val action = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
+            KeyEvent.KEYCODE_DPAD_RIGHT -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return performAccessibilityAction(action.id, null) || super.onKeyDown(keyCode, event)
+    }
+
+    private val seekStep get() = (durationMs / 20).coerceAtLeast(1000)
+
+    private fun seekTo(position: Int): Boolean {
+        val clamped = position.coerceIn(0, durationMs)
+        if (clamped == positionMs) return false
+        positionMs = clamped
+        invalidate()
+        onSeekCommitted?.invoke(positionMs)
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
+        return true
     }
 
     private fun updatePositionFromX(x: Float) {

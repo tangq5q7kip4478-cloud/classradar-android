@@ -86,6 +86,7 @@ class ConvolutionActivity : AppCompatActivity() {
     private var recognizeButton: MaterialButton? = null
     private lateinit var compareButton: MaterialButton
     private lateinit var runButton: MaterialButton
+    private val calculationTypeface get() = if (isBraun) Typeface.MONOSPACE else Typeface.DEFAULT
     private lateinit var predictionRadios: RadioGroup
     private lateinit var predictionIds: List<Int>
     private lateinit var inputPreview: ConvolutionPixelView
@@ -130,6 +131,7 @@ class ConvolutionActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiStyle.applyNavigationBarContrast(window)
         state = ViewModelProvider(this)[ExperimentState::class.java]
         if (state.coefficients == null) {
             state.baseline = if (boardPath == null) ImageConvolution.EDGE_KERNEL else null
@@ -207,6 +209,10 @@ class ConvolutionActivity : AppCompatActivity() {
                     hint = "—"
                     contentDescription = "第 ${row + 1} 行第 ${col + 1} 列"
                     setText(state.coefficients?.get(index).orEmpty())
+                    setTextColor(getColor(R.color.ink))
+                    setHintTextColor(getColor(R.color.muted))
+                    minHeight = dp(48)
+                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                     if (isBraun) {
                         background = AppCompatResources.getDrawable(this@ConvolutionActivity, R.drawable.bg_input)
                         setPadding(dp(6), dp(9), dp(6), dp(9))
@@ -286,14 +292,16 @@ class ConvolutionActivity : AppCompatActivity() {
             state.showBaseline = !state.showBaseline
             showResult()
         }
-        pixelCalculation = addText(content, "", 15f)
+        pixelCalculation = addText(content, "", 15f).apply { typeface = calculationTypeface }
         addText(content, "按核的显示顺序计算。图像边缘延用最近像素，输出限制在 0–255。", 13f)
 
         challengePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(challengePanel, MATCH_PARENT, WRAP_CONTENT)
         addText(challengePanel, "换个卷积核，自己试", 19f)
         addText(challengePanel, "上下左右是 −1，四角是 0。填一个中心值，使灰度 80 的平坦区域仍保持 80。", 15f)
-        addText(challengePanel, " 0   −1    0\n−1    ?   −1\n 0   −1    0", 16f)
+        addText(challengePanel, " 0   −1    0\n−1    ?   −1\n 0   −1    0", 16f).apply {
+            typeface = Typeface.MONOSPACE
+        }
         challengeAnswerInput = EditText(this).apply {
             hint = "中心系数"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
@@ -302,6 +310,11 @@ class ConvolutionActivity : AppCompatActivity() {
             imeOptions = EditorInfo.IME_ACTION_DONE
             background = AppCompatResources.getDrawable(this@ConvolutionActivity, R.drawable.bg_input)
             setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextColor(getColor(R.color.ink))
+            setHintTextColor(getColor(R.color.muted))
+            typeface = calculationTypeface
+            minHeight = dp(48)
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setText(state.challengeInput)
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -404,14 +417,15 @@ class ConvolutionActivity : AppCompatActivity() {
         }
         challengeFeedbackCard.visibility = View.VISIBLE
         val isCorrect = state.challengeStatus > 0
-        val accent = getColor(if (isCorrect) R.color.green else R.color.red)
+        val statusColor = getColor(if (isCorrect) R.color.green else R.color.red)
+        val accent = if (isCorrect && isBraun) UiStyle.BRAUN_LED_GREEN else statusColor
         challengeFeedbackCard.background = GradientDrawable().apply {
             setColor(getColor(R.color.surface))
             setStroke(dp(2), accent)
             cornerRadius = dp(12).toFloat()
         }
         challengeFeedbackText.text = state.challengeFeedback
-        challengeFeedbackText.setTextColor(accent)
+        challengeFeedbackText.setTextColor(statusColor)
         challengeToggleExplainBtn.text = if (state.challengeShowExplanation) "收起解析" else "查看解析"
         challengeExplanationText.text = state.challengeExplanation
         challengeExplanationText.visibility = if (state.challengeShowExplanation) View.VISIBLE else View.GONE
@@ -430,7 +444,7 @@ class ConvolutionActivity : AppCompatActivity() {
         fillingCells = true
         cells.zip(kernel).forEach { (field, value) ->
             field.error = null
-            field.setText(value.toString())
+            field.setText(getString(R.string.convolution_coefficient, value))
         }
         fillingCells = false
         invalidateResult()
@@ -489,7 +503,7 @@ class ConvolutionActivity : AppCompatActivity() {
                     fillingCells = true
                     cells.zip(kernel).forEach { (field, value) ->
                         field.error = null
-                        field.setText(value.toString())
+                        field.setText(getString(R.string.convolution_coefficient, value))
                     }
                     fillingCells = false
                     invalidateResult()
@@ -652,8 +666,9 @@ class ConvolutionActivity : AppCompatActivity() {
     }
 
     private fun updateBaselineInfo() {
-        val hasBasis = state.baseline?.let { "\n对照核系数之和为 ${it.sum()}。" }.orEmpty()
-        baselineInfo.text = state.recognitionStatus + hasBasis
+        baselineInfo.text = state.baseline?.let {
+            getString(R.string.convolution_baseline_status, state.recognitionStatus, it.sum())
+        } ?: state.recognitionStatus
     }
 
     private fun showResult() {
@@ -662,7 +677,7 @@ class ConvolutionActivity : AppCompatActivity() {
             sampleShown = image
             inputBitmap = ConvolutionImages.bitmap(image)
         }
-        photoInfo.text = "${state.photoLabel} · ${image.width}×${image.height} 像素"
+        photoInfo.text = getString(R.string.convolution_photo_size, state.photoLabel, image.width, image.height)
         val comparison = state.result
         if (renderedComparison !== comparison) {
             renderedComparison = comparison
@@ -706,7 +721,7 @@ class ConvolutionActivity : AppCompatActivity() {
             return
         }
         val comparison = state.result ?: run {
-            pixelCalculation.text = "已选择像素（${x + 1}, ${y + 1}）。"
+            pixelCalculation.text = getString(R.string.convolution_selected_pixel, x + 1, y + 1)
             return
         }
         val kernel = if (state.showBaseline) comparison.baseline else comparison.current
@@ -715,7 +730,9 @@ class ConvolutionActivity : AppCompatActivity() {
         val lines = (0 until 3).joinToString("\n") { row ->
             (row * 3 until row * 3 + 3).joinToString("  +  ") { i -> "${pixel.values[i]}×(${kernel[i]})" }
         }
-        pixelCalculation.text = "像素（${x + 1}, ${y + 1}）的 3×3 计算\n$lines\n求和 ${pixel.rawValue} · 输出 ${pixel.outputValue}"
+        pixelCalculation.text = getString(
+            R.string.convolution_pixel_formula, x + 1, y + 1, lines, pixel.rawValue, pixel.outputValue
+        )
     }
 
     private fun addPixelView(parent: LinearLayout, description: String): ConvolutionPixelView {

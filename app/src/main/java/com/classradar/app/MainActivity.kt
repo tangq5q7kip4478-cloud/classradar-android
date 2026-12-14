@@ -11,14 +11,11 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
-import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -56,6 +53,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -97,6 +95,7 @@ import com.classradar.app.ui.PdfCoursewareDialog
 import com.classradar.app.ui.RetentionForecastView
 import com.classradar.app.ui.StudyHeatmapView
 import com.classradar.app.ui.StudySheetPdfExporter
+import com.classradar.app.ui.decodeOrientedBitmap
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
@@ -110,7 +109,6 @@ import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -188,7 +186,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         audioScrubber.setProgressMs(posMs)
                         audioTimeText.text =
-                            "${CoreLogic.formatClock(posMs / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
+                            getString(R.string.audio_clock_pair, CoreLogic.formatClock(posMs / 1000), CoreLogic.formatClock(durMs / 1000))
                     }
                     pdfDialog?.onPlayback(posMs / 1000, playing = true)
                     audioUiHandler.postDelayed(this, if (range?.enabled == true || skipSilenceEnabled) 120L else 250L)
@@ -209,7 +207,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var alertBannerSnippet: TextView
 
     private lateinit var tabListenScroll: ScrollView
-    private lateinit var tabArchiveContainer: LinearLayout
+    private lateinit var tabArchiveContainer: ScrollView
     private lateinit var tabSettingsScroll: ScrollView
 
     private lateinit var heroTimerText: TextView
@@ -479,6 +477,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiStyle.applyNavigationBarContrast(window)
         repo = AppRepository(this)
         pendingCameraFile = savedInstanceState?.getString("pendingCameraName")?.let { File(cacheDir, it) }
         pendingPdfExportSessionId = savedInstanceState?.getString("pendingPdfExportSessionId")
@@ -582,6 +581,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.homeHeroTitle), true)
         courseTitleInput = findViewById(R.id.courseTitleInput)
         listenStatusPill = findViewById(R.id.listenStatusPill)
         metaStatsText = findViewById(R.id.metaStatsText)
@@ -778,7 +778,7 @@ class MainActivity : AppCompatActivity() {
                     ?: ((File(session.audioPath).length() - 44L).coerceAtLeast(0L) / 32L).toInt()
                 val durMs = mediaPlayer?.duration?.takeIf { it > 0 } ?: estMs.coerceAtLeast(1000)
                 audioTimeText.text =
-                    "${CoreLogic.formatClock(positionMs / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
+                    getString(R.string.audio_clock_pair, CoreLogic.formatClock(positionMs / 1000), CoreLogic.formatClock(durMs / 1000))
             }
         }
         audioScrubber.onSeekCommitted = { positionMs ->
@@ -790,7 +790,7 @@ class MainActivity : AppCompatActivity() {
                     mp.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     audioScrubber.setProgressMs(positionMs)
                     audioTimeText.text =
-                        "${CoreLogic.formatClock(positionMs / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
+                        getString(R.string.audio_clock_pair, CoreLogic.formatClock(positionMs / 1000), CoreLogic.formatClock(mp.duration / 1000))
                 } catch (_: IllegalStateException) {
                 }
             }
@@ -969,11 +969,11 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Settings
-        findViewById<MaterialButton>(R.id.presetTurboBtn).setOnClickListener { cfgChatModelInput.setText("qwen-turbo") }
-        findViewById<MaterialButton>(R.id.presetPlusBtn).setOnClickListener { cfgChatModelInput.setText("qwen-plus") }
-        findViewById<MaterialButton>(R.id.presetMaxBtn).setOnClickListener { cfgChatModelInput.setText("qwen-max") }
-        findViewById<MaterialButton>(R.id.presetVlPlusBtn).setOnClickListener { cfgVisionModelInput.setText("qwen-vl-plus") }
-        findViewById<MaterialButton>(R.id.presetVlMaxBtn).setOnClickListener { cfgVisionModelInput.setText("qwen-vl-max") }
+        findViewById<MaterialButton>(R.id.presetTurboBtn).setOnClickListener { cfgChatModelInput.setText(R.string.preset_turbo_btn) }
+        findViewById<MaterialButton>(R.id.presetPlusBtn).setOnClickListener { cfgChatModelInput.setText(R.string.preset_plus_btn) }
+        findViewById<MaterialButton>(R.id.presetMaxBtn).setOnClickListener { cfgChatModelInput.setText(R.string.preset_max_btn) }
+        findViewById<MaterialButton>(R.id.presetVlPlusBtn).setOnClickListener { cfgVisionModelInput.setText(R.string.preset_vl_plus_btn) }
+        findViewById<MaterialButton>(R.id.presetVlMaxBtn).setOnClickListener { cfgVisionModelInput.setText(R.string.preset_vl_max_btn) }
 
         findViewById<MaterialButton>(R.id.chunk8Btn).setOnClickListener { selectedChunkSec = 8; refreshChunkButtons() }
         findViewById<MaterialButton>(R.id.chunk12Btn).setOnClickListener { selectedChunkSec = 12; refreshChunkButtons() }
@@ -993,10 +993,10 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) { DashScopeClient.testConnection(cfg) }
                 res.onSuccess { reply ->
-                    configFeedbackText.text = "✓ 连接成功（${cfg.chatModel}）：$reply"
+                    configFeedbackText.text = getString(R.string.config_connected, cfg.chatModel, reply)
                     toast("连接成功！")
                 }.onFailure { err ->
-                    configFeedbackText.text = "✗ 连接失败：${err.message}"
+                    configFeedbackText.text = getString(R.string.config_failed, err.message)
                     toast(err.message ?: "连接失败")
                 }
             }
@@ -1096,11 +1096,11 @@ class MainActivity : AppCompatActivity() {
             }.collect { rhythm ->
                 liveRhythmStrip.visibility = if (rhythm.listening) View.VISIBLE else View.GONE
                 if (!rhythm.listening) return@collect
-                liveDbPill.text = "${rhythm.db} dB · ${rhythm.label}"
+                liveDbPill.text = getString(R.string.live_db_status, rhythm.db, rhythm.label)
                 liveDbPill.setTextColor(
                     getColor(if (rhythm.label == "高能强调") R.color.amber else R.color.home_primary)
                 )
-                liveEmphasisPill.text = "⚡ ${rhythm.emphasis} 处强调"
+                liveEmphasisPill.text = getString(R.string.live_emphasis_count, rhythm.emphasis)
                 liveSensorPill.text =
                     if (rhythm.deskGuard) "🛡️ 桌面护盾中" else "📳 摇一摇盲标"
             }
@@ -1111,7 +1111,7 @@ class MainActivity : AppCompatActivity() {
                 if (alert == null) {
                     alertBanner.visibility = View.GONE
                 } else {
-                    alertBannerTitle.text = "命中关键词：${alert.keywords.joinToString(" / ")}"
+                    alertBannerTitle.text = getString(R.string.keyword_match, alert.keywords.joinToString(" / "))
                     alertBannerSnippet.text = alert.snippet
                     alertBanner.visibility = View.VISIBLE
                 }
@@ -1185,7 +1185,7 @@ class MainActivity : AppCompatActivity() {
         renderKnowledgeMap(snap.session)
         syncAudioPlayerVisibility(snap.session, snap.listening)
         subTabChaptersBtn.text = if (snap.session.chapters.isEmpty()) "即时小结" else "小结 (${snap.session.chapters.size})"
-        subTabAnchorsBtn.text = "图/PPT (${snap.session.anchors.size})"
+        subTabAnchorsBtn.text = getString(R.string.anchors_tab_count, snap.session.anchors.size)
         renderChaptersList(snap.session)
         renderAnchorsList(snap.session)
         renderTranscript(snap.session)
@@ -1196,7 +1196,7 @@ class MainActivity : AppCompatActivity() {
             alertsCard.visibility = View.GONE
         } else {
             alertsCard.visibility = View.VISIBLE
-            alertCountLabel.text = "本节提醒命中（${snap.session.alerts.size}）"
+            alertCountLabel.text = getString(R.string.alert_hit_count, snap.session.alerts.size)
             alertsListText.text = snap.session.alerts.joinToString("\n\n") { a ->
                 "[${a.timeLabel}] 命中：${a.keywords.joinToString(" / ")}\n${a.snippet}"
             }
@@ -1226,7 +1226,7 @@ class MainActivity : AppCompatActivity() {
         transcriptEmptyState.visibility = View.GONE
         transcriptTextView.visibility = View.VISIBLE
         if (filtered.isEmpty()) {
-            transcriptTextView.text = "未找到包含「$query」的字幕片段。"
+            transcriptTextView.text = getString(R.string.transcript_query_empty, query)
             return
         }
 
@@ -1324,7 +1324,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderChaptersList(session: ClassSession) {
         val chapters = session.chapters
-        chaptersHeaderLabel.text = "课中即时小结（${chapters.size}）"
+        chaptersHeaderLabel.text = getString(R.string.chapter_count_heading, chapters.size)
         val key = session.id + "|" + hasLocalAudio(session) + "|" +
             chapters.joinToString("|") { "${it.id}:${it.title}:${it.bullets.size}:${it.anchorIds.size}" }
         if (key == renderedChaptersKey) return
@@ -1412,7 +1412,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val titleTv = TextView(this).apply {
-                text = "${idx + 1}. ${ch.title}"
+                text = getString(R.string.numbered_item, idx + 1, ch.title)
                 textSize = 14f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -1472,7 +1472,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderRichSummaryAndMindMap(session: ClassSession) {
-        summaryTemplateBtn.text = "${CoreLogic.templateLabel(session.summaryTemplate)} ⇄"
+        summaryTemplateBtn.text = getString(R.string.summary_template_label, CoreLogic.templateLabel(session.summaryTemplate))
         val sumKey = "${session.id}:${session.summary.hashCode()}:${session.summary.length}"
         if (sumKey != renderedSummaryKey) {
             renderedSummaryKey = sumKey
@@ -1507,7 +1507,7 @@ class MainActivity : AppCompatActivity() {
         if (!hasData) return
 
         val overviewTitle = session.courseTitle.ifBlank { "本节课堂" }
-        summaryOverviewTitle.text = "$overviewTitle · 一图速览"
+        summaryOverviewTitle.text = getString(R.string.summary_overview_label, overviewTitle)
         val stats = ArrayList<String>()
         stats.add("${session.chapters.size} 章节")
         stats.add("${session.segments.size} 段字幕")
@@ -1523,7 +1523,7 @@ class MainActivity : AppCompatActivity() {
         val questions = session.quizQuestions
         val masteredCount = cards.count { it.mastered }
         val answeredCount = questions.count { it.selectedIndex >= 0 }
-        deckStatsText.text = "闪卡 $masteredCount/${cards.size} 已掌握 · 自测 $answeredCount/${questions.size}"
+        deckStatsText.text = getString(R.string.study_deck_stats, masteredCount, cards.size, answeredCount, questions.size)
 
         val key = "${session.id}|${cards.size}|${questions.size}|" +
             cards.joinToString(",") {
@@ -1555,7 +1555,7 @@ class MainActivity : AppCompatActivity() {
                 baseSource
             }
             updateSm2RatingButtons(card, todayEpochDay)
-            flashcardProgressText.text = "${deckCardIndex + 1} / ${cards.size}"
+            flashcardProgressText.text = getString(R.string.count_pair, deckCardIndex + 1, cards.size)
             flashcardMasterBtn.text = if (card.mastered) "已掌握" else "待复习"
             flashcardMasterBtn.setTextColor(
                 ContextCompat.getColor(this, if (card.mastered) R.color.green else R.color.home_primary)
@@ -1566,26 +1566,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSm2RatingButtons(card: CoreLogic.Flashcard, todayEpochDay: Long) {
-        fcRateAgainBtn.text = "忘了\n${
-            SpacedRepetitionEngine.previewIntervalLabel(
-                card, SpacedRepetitionEngine.QUALITY_AGAIN, todayEpochDay
-            )
-        }"
-        fcRateHardBtn.text = "模糊\n${
-            SpacedRepetitionEngine.previewIntervalLabel(
-                card, SpacedRepetitionEngine.QUALITY_HARD, todayEpochDay
-            )
-        }"
-        fcRateGoodBtn.text = "记得\n${
-            SpacedRepetitionEngine.previewIntervalLabel(
-                card, SpacedRepetitionEngine.QUALITY_GOOD, todayEpochDay
-            )
-        }"
-        fcRateEasyBtn.text = "秒懂\n${
-            SpacedRepetitionEngine.previewIntervalLabel(
-                card, SpacedRepetitionEngine.QUALITY_EASY, todayEpochDay
-            )
-        }"
+        fcRateAgainBtn.text = getString(
+            R.string.review_rating_stacked, getString(R.string.review_again), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_AGAIN, todayEpochDay)
+        )
+        fcRateHardBtn.text = getString(
+            R.string.review_rating_stacked, getString(R.string.review_hard), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_HARD, todayEpochDay)
+        )
+        fcRateGoodBtn.text = getString(
+            R.string.review_rating_stacked, getString(R.string.review_good), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_GOOD, todayEpochDay)
+        )
+        fcRateEasyBtn.text = getString(
+            R.string.review_rating_stacked, getString(R.string.review_easy), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_EASY, todayEpochDay)
+        )
     }
 
     private fun rateCurrentFlashcard(quality: Int) {
@@ -1616,7 +1608,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         quizHeaderLabel.visibility = View.VISIBLE
-        quizHeaderLabel.text = "随堂四选一自测（共 ${questions.size} 题）"
+        quizHeaderLabel.text = getString(R.string.quiz_question_count, questions.size)
 
         val letters = listOf("A", "B", "C", "D")
         val inkColor = ContextCompat.getColor(this, R.color.home_ink)
@@ -1638,7 +1630,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             block.addView(TextView(this).apply {
-                text = "${qIndex + 1}. ${question.question}"
+                text = getString(R.string.numbered_item, qIndex + 1, question.question)
                 textSize = 13f
                 setTextColor(inkColor)
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -1661,7 +1653,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val letter = letters.getOrNull(oIndex) ?: "•"
                 block.addView(TextView(this).apply {
-                    text = "$letter. $option"
+                    text = getString(R.string.quiz_option_label, letter, option)
                     textSize = 12.5f
                     setTextColor(if (revealed && (isCorrect || isPicked)) labelColor else inkColor)
                     setLineSpacing(0f, 1.3f)
@@ -1691,7 +1683,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val detail = if (question.explanation.isNotBlank()) " · ${question.explanation}" else ""
                 block.addView(TextView(this).apply {
-                    text = "$verdict$detail"
+                    text = getString(R.string.quiz_verdict_detail, verdict, detail)
                     textSize = 12f
                     setTextColor(if (question.selectedIndex == question.correctIndex) greenColor else redColor)
                     setLineSpacing(0f, 1.32f)
@@ -1929,7 +1921,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         content.addView(TextView(this).apply {
-            text = "来源 · ${topic.source}"
+            text = getString(R.string.topic_source_label, topic.source)
             textSize = 11f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -2018,7 +2010,7 @@ class MainActivity : AppCompatActivity() {
         switchTab("listen")
         switchSubTab("summary")
         setQaMode(CoreLogic.QA_MODE_SOCRATIC)
-        qaInput.setText("请用生活化类比和分步引导帮我讲透「${topic.title}」")
+        qaInput.setText(getString(R.string.topic_qa_prompt, topic.title))
         runAskOrEdit()
     }
 
@@ -2197,7 +2189,7 @@ class MainActivity : AppCompatActivity() {
         val hasPdf = session.pdfPath.isNotBlank()
         pdfCoursewareBtn.text = if (hasPdf) "📄 打开 PDF 对照台" else "📄 导入 PDF 课件"
         replacePdfBtn.visibility = if (hasPdf) View.VISIBLE else View.GONE
-        anchorsHeaderLabel.text = "音-图-PPT 锚定时间轴（${anchors.size}）"
+        anchorsHeaderLabel.text = getString(R.string.anchor_count_heading, anchors.size)
         val key = "${session.id}|$hasAudio|${session.pdfPath}|" + anchors.joinToString("|") {
             "${it.id}:${it.kind}:${it.pageNum}:${it.caption.length}:${it.linkedTranscript.length}"
         }
@@ -2251,7 +2243,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             infoCol.addView(TextView(this).apply {
-                text = "${CoreLogic.anchorLabel(anc)} · ${anc.timeLabel}"
+                text = getString(R.string.anchor_time_label, CoreLogic.anchorLabel(anc), anc.timeLabel)
                 textSize = 13.5f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.primary))
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -2267,7 +2259,7 @@ class MainActivity : AppCompatActivity() {
 
             if (anc.linkedTranscript.isNotBlank()) {
                 row.addView(TextView(this).apply {
-                    text = "🎙️ 关联讲解：${anc.linkedTranscript}"
+                    text = getString(R.string.anchor_transcript_label, anc.linkedTranscript)
                     textSize = 12f
                     setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
                     setPadding(0, 10, 0, 0)
@@ -2508,47 +2500,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun decodeSampledBitmap(path: String, maxSide: Int): Bitmap? =
-        decodeOrientedBitmap(maxSide) { File(path).inputStream() }
+        decodeOrientedBitmap(contentResolver, Uri.fromFile(File(path)), maxSide)
 
     private fun decodeSampledBitmapFromUri(uri: Uri, maxSide: Int = 1800): Bitmap? =
-        decodeOrientedBitmap(maxSide) { contentResolver.openInputStream(uri) }
-
-    private fun decodeOrientedBitmap(maxSide: Int, open: () -> InputStream?): Bitmap? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val orientation = runCatching {
-                open()?.use {
-                    ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-                }
-            }.getOrNull()
-            val longest = maxOf(bounds.outWidth, bounds.outHeight)
-            var sample = 1
-            while (longest / sample > maxSide) {
-                sample *= 2
-            }
-            val bitmap = open()?.use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-            } ?: return null
-            val transform = Matrix()
-            when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
-                ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(270f)
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f, -1f)
-                ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_TRANSVERSE -> {
-                    transform.setRotate(if (orientation == ExifInterface.ORIENTATION_TRANSPOSE) 90f else -90f)
-                    transform.postScale(-1f, 1f)
-                }
-                else -> return bitmap
-            }
-            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
-        } catch (_: Exception) {
-            null
-        }
-    }
+        decodeOrientedBitmap(contentResolver, uri, maxSide)
 
     private fun sendServiceAction(action: String) {
         val intent = Intent(this, ListenForegroundService::class.java).apply { this.action = action }
@@ -2727,7 +2682,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpPx(14), dpPx(12), dpPx(14), dpPx(10))
         }
         val title = TextView(this).apply {
-            text = "${session.courseTitle.ifBlank { "课堂" }} · 思维脑图"
+            text = getString(R.string.mind_map_title, session.courseTitle.ifBlank { "课堂" })
             textSize = 16f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_ink))
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -2741,7 +2696,7 @@ class MainActivity : AppCompatActivity() {
         val detail = TextView(this).apply { setPadding(dpPx(14), dpPx(8), dpPx(14), dpPx(8)) }
         val detailScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpPx(88))
-            background = getDrawable(R.drawable.bg_input)
+            background = AppCompatResources.getDrawable(this@MainActivity, R.drawable.bg_input)
             isFillViewport = true
             addView(detail)
         }
@@ -2914,7 +2869,7 @@ class MainActivity : AppCompatActivity() {
         audioScrubber.setTimelineData(durationMs, session.energyTimeline, buildMarkerPins(session))
         if (mp == null) {
             audioScrubber.setProgressMs(0)
-            audioTimeText.text = "00:00 / ${CoreLogic.formatClock(estSec)}"
+            audioTimeText.text = getString(R.string.audio_clock_pair, "00:00", CoreLogic.formatClock(estSec))
             showPlaybackState(playing = false)
         }
     }
@@ -3022,7 +2977,7 @@ class MainActivity : AppCompatActivity() {
                     pdfDialog?.onPlayback(0, playing = false)
                     showPlaybackState(playing = false)
                     audioScrubber.setProgressMs(0)
-                    audioTimeText.text = "00:00 / ${CoreLogic.formatClock(duration / 1000)}"
+                    audioTimeText.text = getString(R.string.audio_clock_pair, "00:00", CoreLogic.formatClock(duration / 1000))
                     audioUiHandler.removeCallbacks(audioTicker)
                 }
                 audioScrubber.setTimelineData(
@@ -3030,7 +2985,7 @@ class MainActivity : AppCompatActivity() {
                     LiveState.currentSession.value.energyTimeline,
                     buildMarkerPins(LiveState.currentSession.value)
                 )
-                audioTimeText.text = "00:00 / ${CoreLogic.formatClock(duration / 1000)}"
+                audioTimeText.text = getString(R.string.audio_clock_pair, "00:00", CoreLogic.formatClock(duration / 1000))
                 mediaPlayer = this
                 loadedAudioPath = path
                 loadedAudioSessionId = session.id
@@ -3266,7 +3221,7 @@ class MainActivity : AppCompatActivity() {
             applyPlaybackSpeed(mp)
             showPlaybackState(playing = true)
             audioScrubber.setProgressMs(targetMs)
-            audioTimeText.text = "${CoreLogic.formatClock(targetMs / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
+            audioTimeText.text = getString(R.string.audio_clock_pair, CoreLogic.formatClock(targetMs / 1000), CoreLogic.formatClock(mp.duration / 1000))
             audioUiHandler.removeCallbacks(audioTicker)
             audioUiHandler.postDelayed(audioTicker, if (audioLoop?.enabled == true) 120L else 250L)
         } catch (_: IllegalStateException) {
@@ -3280,7 +3235,7 @@ class MainActivity : AppCompatActivity() {
             disableLoopOutside(next)
             mp.seekTo(next.toLong(), MediaPlayer.SEEK_CLOSEST)
             audioScrubber.setProgressMs(next)
-            audioTimeText.text = "${CoreLogic.formatClock(next / 1000)} / ${CoreLogic.formatClock(mp.duration / 1000)}"
+            audioTimeText.text = getString(R.string.audio_clock_pair, CoreLogic.formatClock(next / 1000), CoreLogic.formatClock(mp.duration / 1000))
         } catch (_: IllegalStateException) {
         }
     }
@@ -3288,7 +3243,7 @@ class MainActivity : AppCompatActivity() {
     private fun cycleAudioSpeed() {
         audioSpeedIdx = (audioSpeedIdx + 1) % audioSpeeds.size
         val spd = audioSpeeds[audioSpeedIdx]
-        audioSpeedBtn.text = "${spd}x"
+        audioSpeedBtn.text = getString(R.string.playback_speed_value, spd.toString())
         mediaPlayer?.let { mp ->
             if (mp.isPlaying) applyPlaybackSpeed(mp)
         }
@@ -3574,9 +3529,9 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     ""
                 }
-                text = "$datePart · 时长 $durationMin 分 · ${session.chapters.size} 章 · " +
-                    "${session.segments.size} 段字幕 · ${session.anchors.size} 处图/PPT$deckPart" +
-                    if (session.summary.isNotBlank()) " · 已生成总结" else ""
+                text = getString(
+                    R.string.archive_session_meta, datePart, durationMin, session.chapters.size, session.segments.size, session.anchors.size, deckPart, if (session.summary.isNotBlank()) getString(R.string.archive_summary_ready) else ""
+                )
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
                 setPadding(0, 8, 0, 10)
@@ -3586,7 +3541,7 @@ class MainActivity : AppCompatActivity() {
 
             if (snippet.isNotBlank()) {
                 val hitTv = TextView(this).apply {
-                    text = "命中：$snippet"
+                    text = getString(R.string.archive_search_match, snippet)
                     textSize = 12.5f
                     setTextColor(ContextCompat.getColor(this@MainActivity, R.color.home_primary))
                     setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.home_mint))
@@ -3615,7 +3570,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val shareBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                text = "分享 .md"
+                text = getString(R.string.share_markdown)
                 textSize = 12f
                 setOnClickListener { shareMarkdown(session) }
             }
@@ -3682,12 +3637,13 @@ class MainActivity : AppCompatActivity() {
         val masteredCards = sessions.sumOf { s -> s.flashcards.count { it.mastered } }
         val totalCards = sessions.sumOf { s -> s.flashcards.size }
         val chapterCount = sessions.sumOf { it.chapters.size }
-        archiveDashboardStats.text = "累计 ${sessions.size} 节课 · 总录音 $totalMinutes 分钟 · " +
-            "已掌握闪卡 $masteredCards/$totalCards 张 · 共 $chapterCount 个章节"
+        archiveDashboardStats.text = getString(
+            R.string.archive_dashboard_stats_live, sessions.size, totalMinutes, masteredCards, totalCards, chapterCount
+        )
 
-        dashStreakValue.text = "${snapshot.streakDays} 天"
-        dashDueValue.text = "${snapshot.totalDueCards} 张"
-        dashWeekMinValue.text = "${snapshot.weekMinutes} 分"
+        dashStreakValue.text = getString(R.string.streak_day_count, snapshot.streakDays)
+        dashDueValue.text = getString(R.string.due_card_count, snapshot.totalDueCards)
+        dashWeekMinValue.text = getString(R.string.study_minute_count, snapshot.weekMinutes)
 
         studyHeatmapView.onDaySelected = { cell ->
             heatmapDetailText.text = buildHeatmapDetail(cell)
@@ -3702,8 +3658,9 @@ class MainActivity : AppCompatActivity() {
 
         val forecast = StudyForecastEngine.buildSevenDayForecast(sessions, todayEpochDay)
         retentionForecastView.onDaySelected = { day ->
-            forecastDetailText.text = "${day.label} · 到期 ${day.dueCount} 张 · 优先 ${day.urgentCount} 张 · " +
-                "保持率 ${day.avgRetentionPercent}%\n知识健康度 ${forecast.knowledgeHealthScore}/100"
+            forecastDetailText.text = getString(
+                R.string.forecast_detail, day.label, day.dueCount, day.urgentCount, day.avgRetentionPercent, forecast.knowledgeHealthScore
+            )
         }
         retentionForecastView.setForecast(forecast.days)
 
@@ -3755,7 +3712,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             header.addView(TextView(this).apply {
-                text = "到期 ${row.dueCards} 张"
+                text = getString(R.string.course_due_card_count, row.dueCards)
                 textSize = 10f
                 setTextColor(amber)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -3765,8 +3722,9 @@ class MainActivity : AppCompatActivity() {
             item.addView(header)
 
             item.addView(TextView(this).apply {
-                text = "${row.sessionCount} 节 · ${row.totalMinutes} 分钟 · 不懂标记 ${row.confusedCount} 处 · " +
-                    "闪卡 ${row.totalCards} 张"
+                text = getString(
+                    R.string.course_mastery_detail, row.sessionCount, row.totalMinutes, row.confusedCount, row.totalCards
+                )
                 textSize = 10.5f
                 setTextColor(muted)
                 setPadding(0, dpPx(3), 0, dpPx(5))
@@ -3788,7 +3746,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, dpPx(6), 1f)
             })
             barRow.addView(TextView(this).apply {
-                text = "${row.avgRetentionPercent}%"
+                text = getString(R.string.retention_percent, row.avgRetentionPercent)
                 textSize = 10.5f
                 setTextColor(primary)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)

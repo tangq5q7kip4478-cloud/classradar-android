@@ -111,20 +111,25 @@ class ListenForegroundService : Service() {
                 LiveState.elapsedSec.value =
                     baseElapsedSec + ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
             }
-            overlayController?.updateStatus(
-                isListening = running,
-                elapsedSec = LiveState.elapsedSec.value,
-                screenLinked = mediaProjection != null,
-                caption = LiveState.latestCaption.value,
-                liveChapter = LiveState.latestLiveChapter.value,
-                liveDb = LiveState.liveDb.value,
-                rhythmLabel = LiveState.liveRhythmLabel.value,
-                deskGuard = LiveState.liveDeskGuardActive.value
-            )
+            refreshOverlayStatus()
             if (running || overlayController?.isShowing == true || mediaProjection != null) {
                 mainHandler.postDelayed(this, 1000L)
             }
         }
+    }
+
+    private fun refreshOverlayStatus() {
+        val overlay = overlayController?.takeIf { it.isShowing } ?: return
+        overlay.updateStatus(
+            isListening = running,
+            elapsedSec = LiveState.elapsedSec.value,
+            screenLinked = mediaProjection != null,
+            caption = LiveState.latestCaption.value,
+            liveChapter = LiveState.latestLiveChapter.value,
+            liveDb = LiveState.liveDb.value,
+            rhythmLabel = LiveState.liveRhythmLabel.value,
+            deskGuard = LiveState.liveDeskGuardActive.value
+        )
     }
 
     override fun onCreate() {
@@ -231,12 +236,13 @@ class ListenForegroundService : Service() {
                 if (types == 0) return false
                 startForeground(NOTIF_ONGOING_ID, notif, types)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val type = when {
-                    includeProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    includeMic && hasMicPerm -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    else -> return false
+                if (includeProjection) {
+                    startForeground(NOTIF_ONGOING_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                } else if (includeMic && hasMicPerm) {
+                    startForeground(NOTIF_ONGOING_ID, notif, 0)
+                } else {
+                    return false
                 }
-                startForeground(NOTIF_ONGOING_ID, notif, type)
             } else {
                 startForeground(NOTIF_ONGOING_ID, notif)
             }
@@ -306,7 +312,10 @@ class ListenForegroundService : Service() {
                 }
             },
             onDeskGuardChanged = { active ->
-                mainHandler.post { LiveState.liveDeskGuardActive.value = active }
+                mainHandler.post {
+                    LiveState.liveDeskGuardActive.value = active
+                    refreshOverlayStatus()
+                }
             }
         ).also {
             it.start(cfg.shakeToMarkEnabled, cfg.deskGuardEnabled)
@@ -332,16 +341,7 @@ class ListenForegroundService : Service() {
         if (ok) {
             mainHandler.removeCallbacks(tickerRunnable)
             mainHandler.post(tickerRunnable)
-            overlayController?.updateStatus(
-                isListening = running,
-                elapsedSec = LiveState.elapsedSec.value,
-                screenLinked = mediaProjection != null,
-                caption = LiveState.latestCaption.value,
-                liveChapter = LiveState.latestLiveChapter.value,
-                liveDb = LiveState.liveDb.value,
-                rhythmLabel = LiveState.liveRhythmLabel.value,
-                deskGuard = LiveState.liveDeskGuardActive.value
-            )
+            refreshOverlayStatus()
         } else {
             LiveState.toastMessage.value = "请先授予「显示在其他应用上层」悬浮窗权限"
         }
@@ -660,6 +660,9 @@ class ListenForegroundService : Service() {
         ).coerceAtLeast(SAMPLE_RATE)
 
         val recorder = try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("缺少麦克风权限")
+            }
             AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
@@ -717,6 +720,7 @@ class ListenForegroundService : Service() {
                         LiveState.liveDb.value = frame.db.roundToInt()
                         LiveState.liveRhythmLabel.value = frame.stateLabel
                         LiveState.liveEmphasisCount.value = rhythm.snapshotEmphasisMarks().size
+                        if (LiveState.isOverlayActive.value) mainHandler.post { refreshOverlayStatus() }
                     }
                     persistRhythmSnapshot(sessionId)
                 }

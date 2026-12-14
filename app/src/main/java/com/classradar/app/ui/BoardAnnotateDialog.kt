@@ -177,7 +177,7 @@ object BoardAnnotateDialog {
         fun updateReview(boxes: List<OcclusionBox>) {
             val hidden = BoardOcclusionEngine.countHidden(boxes)
             reviewRow.visibility = if (boxes.isNotEmpty() || selectedMode == ToolMode.QUIZ) View.VISIBLE else View.GONE
-            reviewStatus.text = "已掀开 ${boxes.size - hidden} / ${boxes.size} 处"
+            reviewStatus.text = context.getString(R.string.board_revealed_count, boxes.size - hidden, boxes.size)
             hideAllBtn.isEnabled = !busy && hidden < boxes.size
             revealAllBtn.isEnabled = !busy && hidden > 0
             undoOcclusionBtn.isEnabled = !busy && boxes.isNotEmpty()

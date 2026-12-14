@@ -1,15 +1,19 @@
 package com.classradar.app.ui
 
+import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
-import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -17,6 +21,72 @@ import androidx.appcompat.widget.AppCompatImageView
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+internal fun decodeOrientedBitmap(resolver: ContentResolver, uri: Uri, maxSide: Int): Bitmap? {
+    if (maxSide <= 0) return null
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                val size = info.size
+                val longest = max(size.width, size.height)
+                if (longest > maxSide) {
+                    val scale = maxSide.toDouble() / longest
+                    decoder.setTargetSize(
+                        (size.width * scale).roundToInt().coerceAtLeast(1),
+                        (size.height * scale).roundToInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        } else {
+            decodeOrientedBitmapLegacy(resolver, uri, maxSide)
+        }
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+}
+
+// API 26–27 lack ImageDecoder; keep framework EXIF there to preserve rotation without another dependency.
+@SuppressLint("ExifInterface")
+private fun decodeOrientedBitmapLegacy(resolver: ContentResolver, uri: Uri, maxSide: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val longest = max(bounds.outWidth, bounds.outHeight)
+    val options = BitmapFactory.Options().apply {
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inSampleSize = 1
+        while (longest / inSampleSize > maxSide) inSampleSize *= 2
+    }
+    val orientation = runCatching {
+        resolver.openInputStream(uri)?.use {
+            android.media.ExifInterface(it).getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL
+            )
+        }
+    }.getOrNull()
+    val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: return null
+    val transform = Matrix()
+    when (orientation) {
+        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(270f)
+        android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
+        android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f, -1f)
+        android.media.ExifInterface.ORIENTATION_TRANSPOSE, android.media.ExifInterface.ORIENTATION_TRANSVERSE -> {
+            transform.setRotate(if (orientation == android.media.ExifInterface.ORIENTATION_TRANSPOSE) 90f else -90f)
+            transform.postScale(-1f, 1f)
+        }
+        else -> return bitmap
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true).also {
+        if (it !== bitmap) bitmap.recycle()
+    }
+}
 
 object ConvolutionImages {
     /** Row-major luminance values in the range 0..255. */
@@ -40,45 +110,21 @@ object ConvolutionImages {
     fun decode(contentResolver: ContentResolver, uri: Uri, maxSide: Int = 480): GrayImage? {
         if (maxSide <= 0) return null
         val limit = maxSide.coerceAtMost(2048)
+        val decoded = decodeOrientedBitmap(contentResolver, uri, limit) ?: return null
         return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val longest = max(bounds.outWidth, bounds.outHeight)
-            val options = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-                inSampleSize = 1
-                while (longest.toLong() >= 2L * inSampleSize * limit) inSampleSize *= 2
-            }
-            val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-                ?: return null
-            try {
-                val orientation = try {
-                    contentResolver.openInputStream(uri)?.use {
-                        ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-                    } ?: ExifInterface.ORIENTATION_NORMAL
-                } catch (_: Exception) {
-                    ExifInterface.ORIENTATION_NORMAL
-                }
-                toGray(decoded, limit, orientation)
-            } finally {
-                decoded.recycle()
-            }
-        } catch (_: Exception) {
-            null
+            toGray(decoded, limit)
         } catch (_: OutOfMemoryError) {
             null
+        } finally {
+            decoded.recycle()
         }
     }
 
-    private fun toGray(source: Bitmap, limit: Int, orientation: Int): GrayImage {
+    private fun toGray(source: Bitmap, limit: Int): GrayImage {
         val ratio = minOf(1.0, limit.toDouble() / max(source.width, source.height))
         val w = max(1, (source.width * ratio).roundToInt())
         val h = max(1, (source.height * ratio).roundToInt())
         val scaled = Bitmap.createScaledBitmap(source, w, h, true)
-        val swapAxes = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
-        val outputWidth = if (swapAxes) h else w
-        val outputHeight = if (swapAxes) w else h
         try {
             val pixels = IntArray(w * h)
             val row = IntArray(w)
@@ -88,28 +134,17 @@ object ConvolutionImages {
                     val p = row[x]
                     val luminance = (299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p) + 500) / 1000
                     val alpha = Color.alpha(p)
-                    val i = when (orientation) {
-                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> y * w + w - 1 - x
-                        ExifInterface.ORIENTATION_ROTATE_180 -> (h - 1 - y) * w + w - 1 - x
-                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> (h - 1 - y) * w + x
-                        ExifInterface.ORIENTATION_TRANSPOSE -> x * h + y
-                        ExifInterface.ORIENTATION_ROTATE_90 -> x * h + h - 1 - y
-                        ExifInterface.ORIENTATION_TRANSVERSE -> (w - 1 - x) * h + h - 1 - y
-                        ExifInterface.ORIENTATION_ROTATE_270 -> (w - 1 - x) * h + y
-                        else -> y * w + x
-                    }
-                    pixels[i] = (luminance * alpha + 255 * (255 - alpha) + 127) / 255
+                    pixels[y * w + x] = (luminance * alpha + 255 * (255 - alpha) + 127) / 255
                 }
             }
-            return GrayImage(outputWidth, outputHeight, pixels)
+            return GrayImage(w, h, pixels)
         } finally {
             if (scaled !== source) scaled.recycle()
         }
     }
 
     /** Converts an upright camera preview. The bitmap remains owned by its caller. */
-    fun fromBitmap(bitmap: Bitmap): GrayImage =
-        toGray(bitmap, 480, ExifInterface.ORIENTATION_NORMAL)
+    fun fromBitmap(bitmap: Bitmap): GrayImage = toGray(bitmap, 480)
 
     fun bitmap(image: GrayImage): Bitmap {
         val colors = IntArray(image.pixels.size) { i ->

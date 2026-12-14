@@ -46,6 +46,7 @@ class KnowledgeMapView @JvmOverloads constructor(
     )
     private val labelSizes = listOf(26f, 19f, 17f, 19f, 17f, 15f, 15f)
     private val stackedOrder = listOf(1, 5, 2, 0, 4, 6, 3)
+    private val isBraun = UiStyle.isBraun(context)
     private val themePrimary = ContextCompat.getColor(context, R.color.home_primary)
     private val themeInk = ContextCompat.getColor(context, R.color.home_ink)
     private val themeMuted = ContextCompat.getColor(context, R.color.home_muted)
@@ -112,7 +113,7 @@ class KnowledgeMapView @JvmOverloads constructor(
                 setTextColor(if (index == 0) brand else labelColor)
                 typeface = Typeface.create(
                     if (index == 0) {
-                        if (UiStyle.isBraun(context)) "sans-serif-medium" else "sans-serif-light"
+                        if (isBraun) "sans-serif-medium" else "sans-serif-light"
                     } else {
                         "sans-serif"
                     },
@@ -129,7 +130,7 @@ class KnowledgeMapView @JvmOverloads constructor(
                     null,
                     GradientDrawable().apply {
                         setColor(Color.WHITE)
-                        cornerRadius = dp(14).toFloat()
+                        cornerRadius = dp(if (isBraun) 8 else 14).toFloat()
                     }
                 )
                 setOnClickListener { topicClickListener?.invoke(index) }
@@ -328,7 +329,7 @@ class KnowledgeMapView @JvmOverloads constructor(
                 startY = leadY
             }
             // 向上走的连线会横穿主标题文字，降低透明度让文字保持清晰。
-            val paint = if (startY < leadY) linkPaintSoft else linkPaint
+            val paint = if (y < leadY) linkPaintSoft else linkPaint
             canvas.drawLine(startX, startY, x, y, paint)
             nodePaint.color = dotColor
             canvas.drawCircle(x, y, dp(2).toFloat(), nodePaint)

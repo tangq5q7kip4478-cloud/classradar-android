@@ -2,7 +2,6 @@
 <resources>
     <color name="primary">#222221</color>
     <color name="primary_dark">#222221</color>
-    <color name="indigo">#222221</color>
     <color name="bg">#EFEDE8</color>
     <color name="surface">#F8F7F4</color>
     <color name="sunken">#E3E0D9</color>
@@ -11,20 +10,14 @@
     <color name="border">#D9D6CF</color>
     <color name="red">#C4362B</color>
     <color name="red_soft">#F4E4E2</color>
-    <color name="green">#3C8F5A</color>
-    <color name="amber">#B87A00</color>
+    <color name="green">#286640</color>
+    <color name="amber">#8C5B00</color>
     <color name="amber_soft">#F6EED5</color>
-    <color name="tint_blue">#E7E5DE</color>
-    <color name="tint_violet">#EAE7E1</color>
-    <color name="tint_green">#E2ECE5</color>
-    <color name="tint_amber">#F6EED5</color>
     <color name="highlighter">#F2B300</color>
     <color name="live_lime">#F2B300</color>
     <color name="readwise_paper">#F8F7F4</color>
     <color name="readwise_border">#D9D6CF</color>
     <color name="readwise_deck_1">#ECEAE3</color>
     <color name="readwise_deck_2">#E3E0D9</color>
-    <color name="white_80">#CCFFFFFF</color>
-    <color name="white_70">#B3FFFFFF</color>
     <color name="ic_launcher_bg">#262624</color>
 </resources>

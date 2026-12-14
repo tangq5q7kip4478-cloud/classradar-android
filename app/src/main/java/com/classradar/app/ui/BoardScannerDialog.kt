@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
@@ -49,7 +50,7 @@ class BoardScannerDialog(
     private val accent = if (braun) UiStyle.BRAUN_YELLOW else context.getColor(R.color.home_primary)
     private val onAccent = if (braun) UiStyle.BRAUN_INK else context.getColor(R.color.surface)
     private val ink = context.getColor(R.color.home_ink)
-    private val board = BoardPerspectiveView(context, accent, onAccent)
+    private val board = BoardPerspectiveView(context)
     private var source = original
     private var initial = BoardPerspectiveEngine.defaultQuad()
     private var mode = EnhanceMode.ORIGINAL
@@ -250,8 +251,9 @@ class BoardScannerDialog(
         }
 }
 
-private class BoardPerspectiveView(context: Context, private val accent: Int, private val onAccent: Int) :
-    View(context) {
+private class BoardPerspectiveView(context: Context) : View(context) {
+    private val accent = if (UiStyle.isBraun(context)) UiStyle.BRAUN_YELLOW else context.getColor(R.color.home_primary)
+    private val onAccent = if (UiStyle.isBraun(context)) UiStyle.BRAUN_INK else context.getColor(R.color.surface)
     private val density = resources.displayMetrics.density
     private val frame = RectF()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -260,16 +262,38 @@ private class BoardPerspectiveView(context: Context, private val accent: Int, pr
     private var bitmap: Bitmap? = null
     private var editable = true
     private var active = -1
+    private var selectedCorner = 0
+    private var tappedCorner: Int? = null
+    private var movedCorner = false
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
     private var offsetX = 0f
     private var offsetY = 0f
     var quad = BoardPerspectiveEngine.defaultQuad()
         private set
 
+    init {
+        isFocusable = true
+        isClickable = true
+        updateCornerDescription()
+    }
+
+    private fun updateCornerDescription() {
+        contentDescription = if (editable) {
+            context.getString(R.string.board_corner_control, selectedCorner + 1)
+        } else {
+            context.getString(R.string.board_corner_preview)
+        }
+    }
+
     fun show(image: Bitmap, selection: Quad, editable: Boolean) {
         bitmap = image
         quad = selection
         this.editable = editable
+        isClickable = editable
         active = -1
+        updateCornerDescription()
         invalidate()
     }
 
@@ -305,7 +329,7 @@ private class BoardPerspectiveView(context: Context, private val accent: Int, pr
         paint.color = 0x88000000.toInt()
         canvas.drawPath(path, paint)
         points.forEachIndexed { i, p ->
-            val radius = (if (i == active) 13f else 10f) * density
+            val radius = (if (i == active || (isFocused && i == selectedCorner)) 13f else 10f) * density
             paint.color = onAccent
             canvas.drawCircle(x(p), y(p), radius + 2f * density, paint)
             paint.color = accent
@@ -340,6 +364,31 @@ private class BoardPerspectiveView(context: Context, private val accent: Int, pr
         }
     }
 
+    override fun performClick(): Boolean {
+        if (!isEnabled || !editable) return super.performClick()
+        super.performClick()
+        selectedCorner = tappedCorner ?: ((selectedCorner + 1) % 4)
+        updateCornerDescription()
+        invalidate()
+        return true
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (!isEnabled || !editable) return super.onKeyDown(keyCode, event)
+        val p = quad.corners()[selectedCorner]
+        val step = 0.015f
+        val target = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> p.copy(x = p.x - step)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> p.copy(x = p.x + step)
+            KeyEvent.KEYCODE_DPAD_UP -> p.copy(y = p.y - step)
+            KeyEvent.KEYCODE_DPAD_DOWN -> p.copy(y = p.y + step)
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        quad = BoardPerspectiveEngine.clampMoveCorner(quad, selectedCorner, target)
+        invalidate()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled || !editable || frame.isEmpty) return false
         when (event.actionMasked) {
@@ -349,18 +398,34 @@ private class BoardPerspectiveView(context: Context, private val accent: Int, pr
                 val index = points.indices.minBy { distance(points[it]) }
                 if (distance(points[index]) > 44f * density) return false
                 active = index
+                selectedCorner = index
+                movedCorner = false
+                downX = event.x
+                downY = event.y
                 offsetX = x(points[index]) - event.x
                 offsetY = y(points[index]) - event.y
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 if (active < 0) return false
-                val target = Point2D(
-                    (event.x + offsetX - frame.left) / frame.width(),
-                    (event.y + offsetY - frame.top) / frame.height()
-                )
-                quad = BoardPerspectiveEngine.clampMoveCorner(quad, active, target)
-                if (event.actionMasked == MotionEvent.ACTION_UP) active = -1
+                movedCorner = movedCorner || hypot(event.x - downX, event.y - downY) > touchSlop
+                if (movedCorner) {
+                    val target = Point2D(
+                        (event.x + offsetX - frame.left) / frame.width(),
+                        (event.y + offsetY - frame.top) / frame.height()
+                    )
+                    quad = BoardPerspectiveEngine.clampMoveCorner(quad, active, target)
+                }
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    if (movedCorner) {
+                        updateCornerDescription()
+                    } else {
+                        tappedCorner = active
+                        performClick()
+                        tappedCorner = null
+                    }
+                    active = -1
+                }
             }
             MotionEvent.ACTION_CANCEL -> active = -1
         }

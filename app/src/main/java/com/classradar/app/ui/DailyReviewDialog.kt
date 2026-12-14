@@ -462,26 +462,18 @@ object DailyReviewDialog {
         }
 
         fun updateRatingLabels(card: CoreLogic.Flashcard) {
-            ratingButtons[0].text = "忘了（${
-                SpacedRepetitionEngine.previewIntervalLabel(
-                    card, SpacedRepetitionEngine.QUALITY_AGAIN, todayEpochDay
-                )
-            }）"
-            ratingButtons[1].text = "模糊（${
-                SpacedRepetitionEngine.previewIntervalLabel(
-                    card, SpacedRepetitionEngine.QUALITY_HARD, todayEpochDay
-                )
-            }）"
-            ratingButtons[2].text = "记得（${
-                SpacedRepetitionEngine.previewIntervalLabel(
-                    card, SpacedRepetitionEngine.QUALITY_GOOD, todayEpochDay
-                )
-            }）"
-            ratingButtons[3].text = "秒懂（${
-                SpacedRepetitionEngine.previewIntervalLabel(
-                    card, SpacedRepetitionEngine.QUALITY_EASY, todayEpochDay
-                )
-            }）"
+            ratingButtons[0].text = context.getString(
+                R.string.review_rating_inline, context.getString(R.string.review_again), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_AGAIN, todayEpochDay)
+            )
+            ratingButtons[1].text = context.getString(
+                R.string.review_rating_inline, context.getString(R.string.review_hard), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_HARD, todayEpochDay)
+            )
+            ratingButtons[2].text = context.getString(
+                R.string.review_rating_inline, context.getString(R.string.review_good), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_GOOD, todayEpochDay)
+            )
+            ratingButtons[3].text = context.getString(
+                R.string.review_rating_inline, context.getString(R.string.review_easy), SpacedRepetitionEngine.previewIntervalLabel(card, SpacedRepetitionEngine.QUALITY_EASY, todayEpochDay)
+            )
         }
 
         fun showCompletion() {
@@ -514,7 +506,7 @@ object DailyReviewDialog {
             completion.visibility = View.GONE
 
             val item = dueItems[index]
-            counter.text = "${index + 1} / ${dueItems.size}"
+            counter.text = context.getString(R.string.count_pair, index + 1, dueItems.size)
             progress.max = dueItems.size.coerceAtLeast(1)
             progress.progress = index
             courseChip.text = item.courseTitle.ifBlank { "课堂复习" }
