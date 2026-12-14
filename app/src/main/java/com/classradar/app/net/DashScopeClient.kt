@@ -7,6 +7,7 @@ import com.classradar.app.core.CoreLogic.ClassSession
 import com.classradar.app.core.CoreLogic.LiveChapter
 import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
+import com.classradar.app.core.ConvolutionKernelReading
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -90,25 +91,52 @@ object DashScopeClient {
             .map { extractAssistantText(it) }
     }
 
+    data class KernelReadResult(val kernel: List<Int>?, val rawReply: String)
+
     fun analyzeImage(config: AppConfig, jpegBytes: ByteArray, kind: String): Result<String> {
-        if (config.apiKey.isBlank()) {
-            return Result.failure(IllegalArgumentException("未配置阿里云 API Key"))
-        }
-        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        val dataUri = "data:image/jpeg;base64,$b64"
         val hint = if (kind == "screen_ppt") {
             "这是学生正在观看的课件 PPT 截图。请提取页面标题、核心知识点、关键术语与公式，输出简洁要点（不超过 120 字）。"
         } else {
             "这是课堂板书或课件照片。请识别并整理其中的标题、关键术语、结论与数学公式，输出简洁要点（不超过 120 字）。"
         }
+        return requestVision(config, jpegBytes, hint, maxTokens = 280)
+    }
 
+    fun readConvolutionKernel(config: AppConfig, jpegBytes: ByteArray): Result<KernelReadResult> {
+        val hint = """
+            请从这张课堂板书或课件照片中提取用于图像滤波的 3×3 整数卷积核（常见标注如卷积核、滤波核、模板、算子、K、H、W、Laplacian、Sobel、锐化、边缘检测等，或单独列出的 3×3 九宫格整数矩阵）。
+            要求：
+            1. 严格保持原图中的行列顺序与每一个正负号，不要补全或改写数字。
+            2. 忽略被处理的输入像素矩阵/图像灰度矩阵；若图中出现多个 3×3 核，提取最核心或最醒目的那个主卷积核。
+            3. 只返回 JSON 对象：{"kernel":[[a,b,c],[d,e,f],[g,h,i]]}，所有元素为 -100 到 100 的整数。
+            4. 仅当图中完全没有清晰的 3×3 整数矩阵或关键数字模糊不可辨时，才返回 {"kernel":null}。
+        """.trimIndent()
+        return requestVision(config, jpegBytes, hint, maxTokens = 360, temperature = 0.0)
+            .map { raw -> KernelReadResult(ConvolutionKernelReading.parse(raw), raw) }
+    }
+
+    private fun requestVision(
+        config: AppConfig,
+        jpegBytes: ByteArray,
+        hint: String,
+        maxTokens: Int,
+        temperature: Double? = null
+    ): Result<String> {
+        if (config.apiKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("未配置阿里云 API Key"))
+        }
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val dataUri = "data:image/jpeg;base64,$b64"
         val contentArr = JSONArray()
             .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUri)))
             .put(JSONObject().put("type", "text").put("text", hint))
 
         val payload = JSONObject()
             .put("model", config.visionModel.ifBlank { CoreLogic.DEFAULT_VISION_MODEL })
-            .put("max_tokens", 280)
+            .put("max_tokens", maxTokens)
+            .apply {
+                if (temperature != null) put("temperature", temperature)
+            }
             .put(
                 "messages",
                 JSONArray().put(

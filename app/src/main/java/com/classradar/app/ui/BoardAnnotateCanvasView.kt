@@ -39,9 +39,9 @@ class BoardAnnotateCanvasView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val bgPaint = Paint().apply { color = Color.parseColor("#101C19") }
+    private val bgPaint = Paint().apply { color = Color.parseColor("#151612") }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#7A9C93")
+        color = Color.parseColor("#8C8F82")
         textAlign = Paint.Align.CENTER
         textSize = dpF(14f)
     }

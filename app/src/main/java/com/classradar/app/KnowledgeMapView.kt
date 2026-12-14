@@ -23,6 +23,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.animation.LinearInterpolator
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.classradar.app.ui.UiStyle
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -110,7 +111,11 @@ class KnowledgeMapView @JvmOverloads constructor(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSizes[index])
                 setTextColor(if (index == 0) brand else labelColor)
                 typeface = Typeface.create(
-                    if (index == 0) "sans-serif-medium" else "sans-serif",
+                    if (index == 0) {
+                        if (UiStyle.isBraun(context)) "sans-serif-medium" else "sans-serif-light"
+                    } else {
+                        "sans-serif"
+                    },
                     Typeface.NORMAL
                 )
                 gravity = Gravity.CENTER

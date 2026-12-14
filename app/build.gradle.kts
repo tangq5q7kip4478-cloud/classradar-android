@@ -3,16 +3,28 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val localPreview = providers.gradleProperty("classRadarPreview").map { it.toBoolean() }.getOrElse(false)
+val uiStyle = providers.gradleProperty("classRadarStyle").orElse("granola").get().lowercase()
+val isBraunStyle = uiStyle == "braun"
+
 android {
     namespace = "com.classradar.app"
     compileSdk = 34
+
+    sourceSets {
+        getByName("main") {
+            res.srcDir(if (isBraunStyle) "src/styleBraun/res" else "src/styleGranola/res")
+        }
+    }
 
     defaultConfig {
         applicationId = "com.classradar.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.5.1"
+        versionCode = 11
+        versionName = "1.6.0"
+        manifestPlaceholders["launcherLabel"] = "@string/app_name"
+        resValue("string", "ui_style", if (isBraunStyle) "braun" else "granola")
     }
 
     signingConfigs {
@@ -29,8 +41,15 @@ android {
 
     buildTypes {
         debug {
-            signingConfigs.findByName("stable")?.let {
-                signingConfig = it
+            if (localPreview) {
+                applicationIdSuffix = if (isBraunStyle) ".braun" else ".preview"
+                versionNameSuffix = if (isBraunStyle) "-braun-preview" else "-convolution-preview"
+                manifestPlaceholders["launcherLabel"] =
+                    if (isBraunStyle) "ClassRadar 博朗仪器" else "ClassRadar 燕麦纸"
+            } else {
+                signingConfigs.findByName("stable")?.let {
+                    signingConfig = it
+                }
             }
         }
         release {

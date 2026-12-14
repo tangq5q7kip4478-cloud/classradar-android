@@ -40,32 +40,64 @@ object MarkdownNoteRenderer {
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-    private fun palette(context: Context): Palette = if (isNight(context)) {
+    private fun palette(context: Context): Palette {
+        val night = isNight(context)
+        if (UiStyle.isBraun(context)) {
+            return if (night) {
+                Palette(
+                    ink = Color.parseColor("#EDEBE6"),
+                    inkSecondary = Color.parseColor("#C9C7C0"),
+                    primary = Color.parseColor("#EDEBE6"),
+                    muted = Color.parseColor("#A9A7A1"),
+                    headingBg = Color.parseColor("#2E2E2B"),
+                    codeBg = Color.parseColor("#151514"),
+                    codeInk = Color.parseColor("#EDEBE6"),
+                    checkBorder = Color.parseColor("#52514D"),
+                    checkFill = Color.parseColor("#1C1C1B"),
+                    onPrimary = Color.parseColor("#1C1C1B")
+                )
+            } else {
+                Palette(
+                    ink = Color.parseColor("#222221"),
+                    inkSecondary = Color.parseColor("#5C5B57"),
+                    primary = Color.parseColor("#222221"),
+                    muted = Color.parseColor("#8E8C86"),
+                    headingBg = Color.parseColor("#E8E6DF"),
+                    codeBg = Color.parseColor("#E3E0D9"),
+                    codeInk = Color.parseColor("#222221"),
+                    checkBorder = Color.parseColor("#A8A59E"),
+                    checkFill = Color.WHITE,
+                    onPrimary = Color.WHITE
+                )
+            }
+        }
+        return if (night) {
         Palette(
-            ink = Color.parseColor("#E6F4EE"),
-            inkSecondary = Color.parseColor("#BBD8CE"),
-            primary = Color.parseColor("#2EB8A0"),
-            muted = Color.parseColor("#8EB0A6"),
-            headingBg = Color.parseColor("#1B302B"),
-            codeBg = Color.parseColor("#1D332E"),
-            codeInk = Color.parseColor("#7FE3CD"),
-            checkBorder = Color.parseColor("#3C5A52"),
-            checkFill = Color.parseColor("#111D1B"),
-            onPrimary = Color.parseColor("#0E1715")
+            ink = Color.parseColor("#EFEFE8"),
+            inkSecondary = Color.parseColor("#C9C8BE"),
+            primary = Color.parseColor("#A8BE30"),
+            muted = Color.parseColor("#9D9D93"),
+            headingBg = Color.parseColor("#252A1B"),
+            codeBg = Color.parseColor("#1C1E17"),
+            codeInk = Color.parseColor("#D1E043"),
+            checkBorder = Color.parseColor("#484C3D"),
+            checkFill = Color.parseColor("#151612"),
+            onPrimary = Color.parseColor("#151612")
         )
     } else {
         Palette(
-            ink = Color.parseColor("#143934"),
-            inkSecondary = Color.parseColor("#2A4B44"),
-            primary = Color.parseColor("#18665B"),
-            muted = Color.parseColor("#6E8D85"),
-            headingBg = Color.parseColor("#EAF5F0"),
-            codeBg = Color.parseColor("#E6F0EC"),
-            codeInk = Color.parseColor("#0F5249"),
-            checkBorder = Color.parseColor("#8AB5A8"),
+            ink = Color.parseColor("#292929"),
+            inkSecondary = Color.parseColor("#4E4D4B"),
+            primary = Color.parseColor("#5B6F00"),
+            muted = Color.parseColor("#72726E"),
+            headingBg = Color.parseColor("#F2F6E1"),
+            codeBg = Color.parseColor("#F2F2EC"),
+            codeInk = Color.parseColor("#434625"),
+            checkBorder = Color.parseColor("#B8B5A6"),
             checkFill = Color.WHITE,
             onPrimary = Color.WHITE
         )
+    }
     }
 
     fun render(

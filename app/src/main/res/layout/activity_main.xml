@@ -87,7 +87,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="命中关键词"
-                android:textColor="#92400E"
+                android:textColor="@color/amber"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -95,7 +95,7 @@
                 android:id="@+id/ackAlertBtn"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"
-                android:backgroundTint="#92400E"
+                android:backgroundTint="@color/amber"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
                 android:text="知道了"
@@ -108,7 +108,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:textColor="#451A03"
+            android:textColor="@color/ink"
             android:textSize="13sp" />
     </LinearLayout>
 
@@ -133,13 +133,15 @@
                 android:padding="18dp">
 
                 <TextView
+                    android:id="@+id/homeHeroTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:accessibilityHeading="true"
+                    android:fontFamily="sans-serif-light"
+                    android:letterSpacing="-0.02"
                     android:text="课堂难点"
                     android:textColor="@color/home_ink"
-                    android:textSize="30sp"
-                    android:textStyle="bold" />
+                    android:textSize="30sp" />
 
                 <TextView
                     android:id="@+id/knowledgeSourceText"
@@ -325,7 +327,7 @@
                             android:textSize="14sp"
                             android:textStyle="bold"
                             app:backgroundTint="@color/home_primary"
-                            app:cornerRadius="16dp"
+                            app:cornerRadius="22dp"
                             app:icon="@drawable/ic_home_mic"
                             app:iconGravity="textStart"
                             app:iconPadding="7dp"
@@ -627,7 +629,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="本节提醒命中（0）"
-                            android:textColor="#92400E"
+                            android:textColor="@color/amber"
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
@@ -637,7 +639,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
                             android:lineSpacingMultiplier="1.3"
-                            android:textColor="#451A03"
+                            android:textColor="@color/ink"
                             android:textSize="12.5sp" />
                     </LinearLayout>
 
@@ -879,6 +881,14 @@
                         android:textColor="@color/ink"
                         android:textSize="15sp"
                         android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/convolutionDemoBtn"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="体验卷积实验" />
 
                     <LinearLayout
                         android:id="@+id/anchorsEmptyState"
@@ -1283,12 +1293,12 @@
                                 android:id="@+id/flashcardCard"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:background="@drawable/bg_input"
+                                android:background="@drawable/bg_readwise_card"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:minHeight="132dp"
                                 android:orientation="vertical"
-                                android:padding="12dp">
+                                android:padding="16dp">
 
                                 <TextView
                                     android:id="@+id/flashcardFaceChip"
@@ -1307,7 +1317,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="8dp"
-                                    android:lineSpacingMultiplier="1.4"
+                                    android:lineSpacingMultiplier="1.5"
                                     android:minHeight="66dp"
                                     android:text=""
                                     android:textColor="@color/home_ink"

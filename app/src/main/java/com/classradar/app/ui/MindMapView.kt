@@ -34,43 +34,114 @@ class MindMapView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
-    private val canvasColor = Color.parseColor(if (night) "#111D1B" else "#F4FAF7")
+    private val isBraun = UiStyle.isBraun(context)
+    private val canvasColor = Color.parseColor(
+        when {
+            isBraun && night -> "#1C1C1B"
+            isBraun -> "#EFEDE8"
+            night -> "#151612"
+            else -> "#F7F7F2"
+        }
+    )
     private val rootBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(if (night) "#2EB8A0" else "#18665B")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#EDEBE6"
+                isBraun -> "#262624"
+                night -> "#A8BE30"
+                else -> "#5B6F00"
+            }
+        )
     }
     private val branchBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(if (night) "#1D3732" else "#E6F4EE")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#2E2E2C"
+                isBraun -> "#E3E0D9"
+                night -> "#28301B"
+                else -> "#E5EACD"
+            }
+        )
     }
     private val leafBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(if (night) "#162421" else "#FFFFFF")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#262625"
+                isBraun -> "#F8F7F4"
+                night -> "#1E201A"
+                else -> "#FFFFFF"
+            }
+        )
     }
     private val branchBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
-        color = Color.parseColor(if (night) "#2F4F47" else "#8BC4B6")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#4A4945"
+                isBraun -> "#C8C5BC"
+                night -> "#455228"
+                else -> "#B2C248"
+            }
+        )
     }
     private val leafBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
-        color = Color.parseColor(if (night) "#273E38" else "#CFE1DA")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#3A3936"
+                isBraun -> "#D9D6CF"
+                night -> "#31342A"
+                else -> "#DBD9CE"
+            }
+        )
     }
     private val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * density
-        color = Color.parseColor(if (night) "#2EB8A0" else "#78B3A6")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#A9A7A1"
+                isBraun -> "#5C5B57"
+                night -> "#A8BE30"
+                else -> "#8A946C"
+            }
+        )
     }
     private val rootTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(if (night) "#0E1715" else "#FFFFFF")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#1C1C1B"
+                isBraun -> "#F2F0EA"
+                night -> "#151612"
+                else -> "#FFFFFF"
+            }
+        )
         textSize = 13.5f * density
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
     private val branchTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(if (night) "#E6F4EE" else "#143934")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#EDEBE6"
+                isBraun -> "#222221"
+                night -> "#EFEFE8"
+                else -> "#292929"
+            }
+        )
         textSize = 12.5f * density
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
     private val leafTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(if (night) "#BBD8CE" else "#2A4A43")
+        color = Color.parseColor(
+            when {
+                isBraun && night -> "#C9C7C0"
+                isBraun -> "#5C5B57"
+                night -> "#C9C8BE"
+                else -> "#4E4D4B"
+            }
+        )
         textSize = 11.5f * density
     }
     private val bgGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

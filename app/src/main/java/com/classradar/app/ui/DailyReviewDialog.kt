@@ -43,13 +43,54 @@ object DailyReviewDialog {
         fun dp(value: Int): Int = (value * density).toInt()
 
         val chrome = color(context, R.color.home_chrome)
-        val cardColor = color(context, R.color.home_card)
         val primary = color(context, R.color.home_primary)
+        val primaryDark = color(context, R.color.primary_dark)
         val ink = color(context, R.color.home_ink)
         val muted = color(context, R.color.home_muted)
         val border = color(context, R.color.home_border)
         val mint = color(context, R.color.home_mint)
-        val onPrimary = readableOn(primary, chrome, Color.WHITE)
+        val readwisePaper = color(context, R.color.readwise_paper)
+        val readwiseBorder = color(context, R.color.readwise_border)
+        val deck1Color = color(context, R.color.readwise_deck_1)
+        val deck2Color = color(context, R.color.readwise_deck_2)
+        val highlighter = color(context, R.color.highlighter)
+        val isBraun = UiStyle.isBraun(context)
+        val onPrimary = if (isBraun) UiStyle.BRAUN_INK else readableOn(primary, chrome, Color.WHITE)
+        val ctaBg = if (isBraun) UiStyle.BRAUN_YELLOW else primary
+        val cardCorner = if (isBraun) 10f else 14f
+
+        fun markerBackground(fillColor: Int): android.graphics.drawable.Drawable =
+            object : android.graphics.drawable.Drawable() {
+                private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = fillColor
+                }
+
+                override fun draw(canvas: android.graphics.Canvas) {
+                    val b = bounds
+                    val top = b.top + b.height() * 0.45f
+                    val radius = dp(3).toFloat()
+                    canvas.drawRoundRect(
+                        b.left.toFloat(),
+                        top,
+                        b.right.toFloat(),
+                        b.bottom.toFloat(),
+                        radius,
+                        radius,
+                        paint
+                    )
+                }
+
+                override fun setAlpha(alpha: Int) {
+                    paint.alpha = alpha
+                }
+
+                override fun setColorFilter(cf: android.graphics.ColorFilter?) {
+                    paint.colorFilter = cf
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+            }
 
         var index = 0
         var reviewed = 0
@@ -59,14 +100,27 @@ object DailyReviewDialog {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(16))
-            background = roundedBox(context, chrome, 24f, border, 1f)
+            background = roundedBox(context, chrome, if (isBraun) 16f else 20f, border, 1f)
         }
 
+        val eyebrow = TextView(context).apply {
+            text = if (isBraun) "SPEC · REVIEW" else "DAILY REVIEW"
+            textSize = 10f
+            typeface = if (isBraun) Typeface.MONOSPACE else Typeface.SERIF
+            letterSpacing = 0.14f
+            setTextColor(muted)
+        }
         val counter = TextView(context).apply {
             text = "0 / 0"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 15f
+            typeface = if (isBraun) Typeface.MONOSPACE else Typeface.SERIF
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(ink)
+        }
+        val headerLeft = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(eyebrow)
+            addView(counter)
         }
         val closeBtn = TextView(context).apply {
             text = "✕"
@@ -82,7 +136,7 @@ object DailyReviewDialog {
             gravity = Gravity.CENTER_VERTICAL
         }
         topRow.addView(
-            counter,
+            headerLeft,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         topRow.addView(closeBtn)
@@ -114,7 +168,7 @@ object DailyReviewDialog {
         val badge = TextView(context).apply {
             textSize = 10.5f
             setTextColor(muted)
-            background = roundedBox(context, cardColor, 8f, border, 1f)
+            background = roundedBox(context, readwisePaper, 8f, border, 1f)
             setPadding(dp(9), dp(4), dp(9), dp(4))
             maxLines = 1
         }
@@ -141,26 +195,43 @@ object DailyReviewDialog {
 
         val cardLabel = TextView(context).apply {
             text = "问题"
-            textSize = 10.5f
+            textSize = 11.5f
             setTextColor(muted)
             setTypeface(null, Typeface.BOLD)
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val separatorDots = TextView(context).apply {
+            text = "· · ·"
+            textSize = 12f
+            typeface = Typeface.SERIF
+            setTextColor(muted)
+            alpha = 0.7f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
         }
         val cardContent = TextView(context).apply {
             textSize = 18f
             setTextColor(ink)
-            setLineSpacing(dp(4).toFloat(), 1f)
+            setLineSpacing(dp(5).toFloat(), 1f)
         }
         val cardInner = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setPadding(dp(20), dp(18), dp(20), dp(18))
         }
         cardInner.addView(cardLabel)
+        cardInner.addView(separatorDots)
         cardInner.addView(
             cardContent,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(8) }
         )
         val cardScroll = ScrollView(context).apply {
             isFillViewport = true
@@ -172,12 +243,30 @@ object DailyReviewDialog {
                 )
             )
         }
+        val hangingQuote = TextView(context).apply {
+            text = "“"
+            textSize = 54f
+            typeface = Typeface.SERIF
+            setTextColor(ink)
+            alpha = 0.12f
+            includeFontPadding = false
+            setPadding(dp(12), dp(2), 0, 0)
+            visibility = if (isBraun) View.GONE else View.VISIBLE
+        }
         val cardView = FrameLayout(context).apply {
-            background = roundedBox(context, cardColor, 20f, border, 1f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(250)
-            ).apply { topMargin = dp(12) }
+            background = roundedBox(context, readwisePaper, cardCorner, readwiseBorder, 1f)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply { bottomMargin = dp(14) }
+            addView(
+                hangingQuote,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.START
+                )
+            )
             addView(
                 cardScroll,
                 FrameLayout.LayoutParams(
@@ -186,6 +275,38 @@ object DailyReviewDialog {
                 )
             )
             isClickable = true
+        }
+        val deckBack2 = View(context).apply {
+            background = roundedBox(context, deck2Color, cardCorner, readwiseBorder, 1f)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                topMargin = dp(14)
+            }
+        }
+        val deckBack1 = View(context).apply {
+            background = roundedBox(context, deck1Color, cardCorner, readwiseBorder, 1f)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                leftMargin = dp(8)
+                rightMargin = dp(8)
+                topMargin = dp(7)
+                bottomMargin = dp(7)
+            }
+        }
+        val deckContainer = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(264)
+            ).apply { topMargin = dp(12) }
+            addView(deckBack2)
+            addView(deckBack1)
+            addView(cardView)
         }
 
         fun ratingButton(label: String, bgColor: Int, foreground: Int): TextView =
@@ -203,8 +324,8 @@ object DailyReviewDialog {
             }
 
         val ratingButtons = listOf(
-            ratingButton("忘了（明天）", border, muted),
-            ratingButton("模糊", mint, ink),
+            ratingButton("忘了（明天）", border, ink),
+            ratingButton("模糊", mint, primaryDark),
             ratingButton("记得", ink, chrome),
             ratingButton("秒懂", primary, onPrimary)
         )
@@ -251,7 +372,7 @@ object DailyReviewDialog {
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(onPrimary)
-            background = roundedBox(context, primary, 14f, null, 0f)
+            background = roundedBox(context, ctaBg, if (isBraun) 10f else 14f, null, 0f)
             setPadding(0, dp(13), 0, dp(13))
             isClickable = true
         }
@@ -289,7 +410,7 @@ object DailyReviewDialog {
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(onPrimary)
-            background = roundedBox(context, primary, 14f, null, 0f)
+            background = roundedBox(context, ctaBg, if (isBraun) 10f else 14f, null, 0f)
             setPadding(dp(28), dp(10), dp(28), dp(10))
             isClickable = true
             setOnClickListener { dialog.dismiss() }
@@ -323,7 +444,7 @@ object DailyReviewDialog {
         root.addView(topRow)
         root.addView(progress)
         root.addView(metaRow)
-        root.addView(cardView)
+        root.addView(deckContainer)
         root.addView(actions)
         root.addView(completion)
 
@@ -367,7 +488,7 @@ object DailyReviewDialog {
             topRow.visibility = View.GONE
             progress.visibility = View.GONE
             metaRow.visibility = View.GONE
-            cardView.visibility = View.GONE
+            deckContainer.visibility = View.GONE
             actions.visibility = View.GONE
             completion.visibility = View.VISIBLE
             completionSubtitle.text = if (reviewed == 0) {
@@ -385,7 +506,10 @@ object DailyReviewDialog {
             topRow.visibility = View.VISIBLE
             progress.visibility = View.VISIBLE
             metaRow.visibility = View.VISIBLE
-            cardView.visibility = View.VISIBLE
+            deckContainer.visibility = View.VISIBLE
+            val remaining = dueItems.size - index
+            deckBack1.visibility = if (remaining >= 2) View.VISIBLE else View.GONE
+            deckBack2.visibility = if (remaining >= 3) View.VISIBLE else View.GONE
             actions.visibility = View.VISIBLE
             completion.visibility = View.GONE
 
@@ -396,8 +520,15 @@ object DailyReviewDialog {
             courseChip.text = item.courseTitle.ifBlank { "课堂复习" }
             badge.text = badgeText(item)
             cardLabel.text = if (flipped) "答案" else "问题"
+            if (flipped) {
+                cardLabel.background = markerBackground(if (isBraun) UiStyle.BRAUN_YELLOW else highlighter)
+                cardLabel.setTextColor(Color.parseColor("#22201C"))
+            } else {
+                cardLabel.background = null
+                cardLabel.setTextColor(muted)
+            }
             cardContent.text = if (flipped) item.card.back else item.card.front
-            cardContent.setTextColor(if (flipped) primary else ink)
+            cardContent.setTextColor(ink)
             showAnswerBtn.visibility = if (flipped) View.GONE else View.VISIBLE
             ratingContainer.visibility = if (flipped) View.VISIBLE else View.GONE
             if (flipped) {

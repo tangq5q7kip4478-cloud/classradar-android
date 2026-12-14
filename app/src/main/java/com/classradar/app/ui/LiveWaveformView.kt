@@ -33,6 +33,9 @@ class LiveWaveformView @JvmOverloads constructor(
     private val levels = FloatArray(BAR_COUNT)
     private val primaryColor = ContextCompat.getColor(context, R.color.home_primary)
     private val mintColor = ContextCompat.getColor(context, R.color.home_mint)
+    private val liveLimeColor = ContextCompat.getColor(context, R.color.live_lime)
+    private val isBraun = UiStyle.isBraun(context)
+    private val windowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var animTime = 0f
     private var running = false
 
@@ -108,6 +111,48 @@ class LiveWaveformView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        if (isBraun) {
+            val winRadius = 8f * density
+            windowPaint.style = Paint.Style.FILL
+            windowPaint.color = UiStyle.braunWindowColor(context)
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, winRadius, winRadius, windowPaint)
+
+            windowPaint.style = Paint.Style.STROKE
+            windowPaint.strokeWidth = 1f * density
+            windowPaint.color = Color.parseColor("#3A3936")
+            canvas.drawRoundRect(rect, winRadius, winRadius, windowPaint)
+
+            val padH = 8f * density
+            val padV = 5f * density
+            val innerW = (w - padH * 2f).coerceAtLeast(1f)
+            val innerH = (h - padV * 2f).coerceAtLeast(2f)
+            val gap = 2.4f * density
+            val tickW = ((innerW - gap * (BAR_COUNT - 1)) / BAR_COUNT).coerceAtLeast(1.2f * density)
+            val baseY = h - padV
+            windowPaint.style = Paint.Style.FILL
+            windowPaint.color = Color.parseColor("#4A4945")
+            canvas.drawRect(padH, baseY - 0.6f * density, padH + innerW, baseY, windowPaint)
+
+            val cream = Color.parseColor("#F2F0EA")
+            for (i in 0 until BAR_COUNT) {
+                val wave = 0.78f + 0.22f * sin(animTime + i * 0.55f)
+                val display = (levels[i] * wave).coerceIn(0.14f, 1f)
+                val tickH = (innerH * display).coerceAtLeast(2.2f * density)
+                val left = padH + i * (tickW + gap)
+                rect.set(left, baseY - tickH, left + tickW, baseY)
+                if (i == BAR_COUNT - 1) {
+                    barPaint.color = UiStyle.BRAUN_YELLOW
+                } else {
+                    val ratio = i.toFloat() / (BAR_COUNT - 1).toFloat()
+                    val alpha = (90 + ratio * 135f).toInt().coerceIn(0, 255)
+                    barPaint.color = Color.argb(alpha, Color.red(cream), Color.green(cream), Color.blue(cream))
+                }
+                canvas.drawRect(rect, barPaint)
+            }
+            return
+        }
+
         val gap = 2.6f * density
         val barWidth = ((w - gap * (BAR_COUNT - 1)) / BAR_COUNT).coerceAtLeast(1.2f * density)
         val radius = barWidth / 2f
@@ -129,8 +174,13 @@ class LiveWaveformView @JvmOverloads constructor(
 
     private fun barColorFor(index: Int): Int {
         val ratio = index.toFloat() / (BAR_COUNT - 1).toFloat()
-        val alpha = (72 + ratio * 148f).toInt().coerceIn(0, 255)
-        val blended = blend(primaryColor, mintColor, 0.28f - ratio * 0.16f)
+        val alpha = (78 + ratio * 155f).toInt().coerceIn(0, 255)
+        val blended = if (index >= BAR_COUNT - 6) {
+            val lead = (index - (BAR_COUNT - 6)) / 5f
+            blend(primaryColor, liveLimeColor, 0.25f + lead * 0.55f)
+        } else {
+            blend(primaryColor, mintColor, 0.28f - ratio * 0.16f)
+        }
         return Color.argb(alpha, Color.red(blended), Color.green(blended), Color.blue(blended))
     }
 

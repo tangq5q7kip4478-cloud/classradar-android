@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#EDEBE6</color>
+    <color name="primary_dark">#EDEBE6</color>
+    <color name="indigo">#EDEBE6</color>
+    <color name="bg">#1C1C1B</color>
+    <color name="surface">#262625</color>
+    <color name="sunken">#151514</color>
+    <color name="ink">#EDEBE6</color>
+    <color name="muted">#A9A7A1</color>
+    <color name="border">#3A3936</color>
+    <color name="red">#E85D52</color>
+    <color name="red_soft">#38201E</color>
+    <color name="green">#3C8F5A</color>
+    <color name="amber">#E5A823</color>
+    <color name="amber_soft">#332B18</color>
+    <color name="tint_blue">#262624</color>
+    <color name="tint_violet">#282725</color>
+    <color name="tint_green">#1E2C23</color>
+    <color name="tint_amber">#332B18</color>
+    <color name="highlighter">#F2B300</color>
+    <color name="live_lime">#F2B300</color>
+    <color name="readwise_paper">#262625</color>
+    <color name="readwise_border">#3A3936</color>
+    <color name="readwise_deck_1">#20201F</color>
+    <color name="readwise_deck_2">#191918</color>
+</resources>

@@ -26,9 +26,10 @@ class StudyHeatmapView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private val primaryColor = ContextCompat.getColor(context, R.color.home_primary)
     private val mintColor = ContextCompat.getColor(context, R.color.home_mint)
-    private val borderColor = ContextCompat.getColor(context, R.color.home_border)
+    private val sunkenColor = ContextCompat.getColor(context, R.color.sunken)
     private val mutedColor = ContextCompat.getColor(context, R.color.home_muted)
     private val inkColor = ContextCompat.getColor(context, R.color.home_ink)
+    private val isBraun = UiStyle.isBraun(context)
 
     private val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -50,11 +51,18 @@ class StudyHeatmapView @JvmOverloads constructor(
 
     init {
         isClickable = true
-        levelColors[0] = blend(mintColor, borderColor, 0.35f)
-        levelColors[1] = blend(mintColor, primaryColor, 0.28f)
-        levelColors[2] = blend(mintColor, primaryColor, 0.52f)
-        levelColors[3] = blend(mintColor, primaryColor, 0.76f)
-        levelColors[4] = primaryColor
+        levelColors[0] = sunkenColor
+        if (isBraun) {
+            levelColors[1] = blend(sunkenColor, inkColor, 0.25f)
+            levelColors[2] = blend(sunkenColor, inkColor, 0.50f)
+            levelColors[3] = blend(sunkenColor, inkColor, 0.75f)
+            levelColors[4] = inkColor
+        } else {
+            levelColors[1] = blend(mintColor, primaryColor, 0.28f)
+            levelColors[2] = blend(mintColor, primaryColor, 0.52f)
+            levelColors[3] = blend(mintColor, primaryColor, 0.76f)
+            levelColors[4] = primaryColor
+        }
         textPaint.textSize = dpF(9f)
     }
 
@@ -135,6 +143,10 @@ class StudyHeatmapView @JvmOverloads constructor(
                 if (index == selectedIndex) {
                     strokePaint.color = inkColor
                     strokePaint.strokeWidth = dpF(1.6f)
+                    canvas.drawRoundRect(rect, radius, radius, strokePaint)
+                } else if (index == cells.lastIndex) {
+                    strokePaint.color = if (isBraun) UiStyle.BRAUN_YELLOW else primaryColor
+                    strokePaint.strokeWidth = dpF(if (isBraun) 1.6f else 1.2f)
                     canvas.drawRoundRect(rect, radius, radius, strokePaint)
                 }
             }

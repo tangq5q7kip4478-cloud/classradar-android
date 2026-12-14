@@ -2,6 +2,7 @@ package com.classradar.app.ui
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
@@ -35,6 +36,8 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
     private val idleBorderColor = ContextCompat.getColor(context, R.color.home_border)
     private val idleMintColor = ContextCompat.getColor(context, R.color.home_mint)
     private val surfaceColor = ContextCompat.getColor(context, R.color.surface)
+    private val isBraun = UiStyle.isBraun(context)
+    private val windowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -97,8 +100,21 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
         val barsBottom = (h - dpF(10f)).coerceAtLeast(barsTop + dpF(4f))
         val contentW = (w - padH * 2f).coerceAtLeast(1f)
 
-        trackPaint.color = idleBorderColor
-        trackPaint.strokeWidth = dpF(1f)
+        val braunWindowBg = if (isBraun) UiStyle.braunWindowColor(context) else surfaceColor
+        if (isBraun) {
+            val winRadius = dpF(12f)
+            windowPaint.style = Paint.Style.FILL
+            windowPaint.color = braunWindowBg
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, winRadius, winRadius, windowPaint)
+            windowPaint.style = Paint.Style.STROKE
+            windowPaint.strokeWidth = dpF(1f)
+            windowPaint.color = Color.parseColor("#3A3936")
+            canvas.drawRoundRect(rect, winRadius, winRadius, windowPaint)
+        }
+
+        trackPaint.color = if (isBraun) Color.parseColor("#4A4945") else idleBorderColor
+        trackPaint.strokeWidth = dpF(if (isBraun) 0.7f else 1f)
         canvas.drawLine(padH, trackY, padH + contentW, trackY, trackPaint)
 
         val durationSec = durationMs / 1000f
@@ -116,7 +132,7 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
 
         val gap = dpF(2f)
         val barWidth = ((contentW - gap * (BAR_COUNT - 1)) / BAR_COUNT).coerceAtLeast(1f)
-        val radius = barWidth / 2f
+        val radius = if (isBraun) dpF(1f) else barWidth / 2f
         val centerY = (barsTop + barsBottom) / 2f
         val maxHalfHeight = ((barsBottom - barsTop) / 2f).coerceAtLeast(dpF(2f))
         val progressRatio = if (durationMs > 0) {
@@ -127,12 +143,15 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
         val playedRight = padH + contentW * progressRatio
 
         for (i in 0 until BAR_COUNT) {
-            val level = levels[i].coerceIn(0.05f, 1f)
+            val minLevel = if (isBraun) 0.30f else 0.05f
+            val level = levels[i].coerceIn(minLevel, 1f)
             val halfHeight = (maxHalfHeight * level).coerceAtLeast(dpF(1.6f))
             val left = padH + i * (barWidth + gap)
             rect.set(left, centerY - halfHeight, left + barWidth, centerY + halfHeight)
             val centerX = left + barWidth / 2f
-            barPaint.color = if (centerX <= playedRight) {
+            barPaint.color = if (isBraun) {
+                if (centerX <= playedRight) Color.parseColor("#F2F0EA") else Color.parseColor("#6B6A64")
+            } else if (centerX <= playedRight) {
                 playedColor
             } else {
                 if (i % 2 == 0) idleBorderColor else idleMintColor
@@ -142,16 +161,17 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
 
         if (durationMs > 0) {
             val cursorX = padH + contentW * progressRatio
-            cursorPaint.color = playedColor
+            val headColor = if (isBraun) UiStyle.BRAUN_YELLOW else playedColor
+            cursorPaint.color = headColor
             cursorPaint.strokeWidth = dpF(2f)
             canvas.drawLine(cursorX, trackY - dpF(2f), cursorX, barsBottom, cursorPaint)
 
-            dotPaint.color = playedColor
+            dotPaint.color = headColor
             dotPaint.style = Paint.Style.FILL
             canvas.drawCircle(cursorX, trackY, dpF(5f), dotPaint)
             dotPaint.style = Paint.Style.STROKE
             dotPaint.strokeWidth = dpF(1.5f)
-            dotPaint.color = surfaceColor
+            dotPaint.color = braunWindowBg
             canvas.drawCircle(cursorX, trackY, dpF(5f), dotPaint)
             dotPaint.style = Paint.Style.FILL
         }

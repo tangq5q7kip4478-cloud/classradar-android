@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.media.projection.MediaProjectionConfig
@@ -52,7 +53,9 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.lifecycleScope
+import com.classradar.app.ui.UiStyle
 import com.classradar.app.core.ClassroomTopics
 import com.classradar.app.core.CoreLogic
 import com.classradar.app.core.CoreLogic.AlertHit
@@ -352,6 +355,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val convolutionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data ?: return@registerForActivityResult
+        val session = LiveState.currentSession.value
+        if (result.resultCode == RESULT_OK &&
+            session.id == data.getStringExtra(ConvolutionActivity.EXTRA_SESSION_ID) &&
+            data.hasExtra(ConvolutionActivity.EXTRA_REPLAY_TIME)
+        ) {
+            seekAndPlayAudio(data.getIntExtra(ConvolutionActivity.EXTRA_REPLAY_TIME, 0))
+        }
+    }
+
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -386,6 +402,7 @@ class MainActivity : AppCompatActivity() {
         selectedChunkSec = currentConfig.chunkSec
 
         bindViews()
+        applyUiStyle()
         bindListeners()
         loadSettingsIntoViews()
         observeLiveState()
@@ -615,6 +632,9 @@ class MainActivity : AppCompatActivity() {
         subTabChaptersBtn.setOnClickListener { switchSubTab("chapters") }
         subTabAnchorsBtn.setOnClickListener { switchSubTab("anchors") }
         subTabSummaryBtn.setOnClickListener { switchSubTab("summary") }
+        findViewById<MaterialButton>(R.id.convolutionDemoBtn).setOnClickListener {
+            convolutionLauncher.launch(Intent(this, ConvolutionActivity::class.java))
+        }
 
         audioPlayPauseBtn.setOnClickListener { toggleAudioPlayPause() }
         audioBack5Btn.setOnClickListener { nudgeAudioByMs(-5000) }
@@ -1029,9 +1049,7 @@ class MainActivity : AppCompatActivity() {
         listenDetailText.text = snap.statusText
             .replace("准备就绪 · 支持息屏后台持续收音", "支持息屏后台收音")
 
-        recordButton.backgroundTintList = ColorStateList.valueOf(
-            getColor(if (snap.listening) R.color.red else R.color.home_primary)
-        )
+        applyRecordButtonStyle(snap.listening)
         recordButton.setIconResource(if (snap.listening) R.drawable.ic_home_stop else R.drawable.ic_home_mic)
         recordButton.text = if (snap.listening) "停止听课" else "开始听课"
         micLevelBar.visibility = if (snap.listening) View.VISIBLE else View.GONE
@@ -1120,8 +1138,8 @@ class MainActivity : AppCompatActivity() {
             val bodyStart = ssb.length
             ssb.append(seg.text)
             val lowerText = seg.text.lowercase()
-            val keywordBg = Color.parseColor("#FDE047")
-            val highlightFg = Color.parseColor("#143934")
+            val keywordBg = ContextCompat.getColor(this, R.color.highlighter)
+            val highlightFg = Color.parseColor("#22201C")
             for (kw in seg.hits) {
                 val kwLower = kw.lowercase()
                 if (kwLower.isEmpty()) continue
@@ -1148,7 +1166,8 @@ class MainActivity : AppCompatActivity() {
             }
             if (query.isNotEmpty()) {
                 val qLower = query.lowercase()
-                val queryBg = Color.parseColor("#99F6E4")
+                val queryBg = ContextCompat.getColor(this, R.color.home_mint)
+                val queryFg = ContextCompat.getColor(this, R.color.primary_dark)
                 var from = 0
                 while (true) {
                     val hitIdx = lowerText.indexOf(qLower, from)
@@ -1162,7 +1181,7 @@ class MainActivity : AppCompatActivity() {
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                     ssb.setSpan(
-                        ForegroundColorSpan(highlightFg),
+                        ForegroundColorSpan(queryFg),
                         start,
                         end,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -1669,18 +1688,25 @@ class MainActivity : AppCompatActivity() {
         toast("外观主题已切换")
     }
 
-    private fun refreshThemeButtons(mode: String) {
-        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
-        val buttons = mapOf(
-            CoreLogic.THEME_SYSTEM to themeSystemBtn,
-            CoreLogic.THEME_LIGHT to themeLightBtn,
-            CoreLogic.THEME_DARK to themeDarkBtn
-        )
+    private fun applySegmentPills(buttons: Map<String, TextView>, selectedKey: String) {
+        val selectedText = ContextCompat.getColor(this, R.color.primary_dark)
+        val mutedText = ContextCompat.getColor(this, R.color.home_muted)
         buttons.forEach { (key, btn) ->
-            val selected = key == mode
+            val selected = key == selectedKey
             btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
-            btn.setTextColor(if (selected) Color.WHITE else mutedColor)
+            btn.setTextColor(if (selected) selectedText else mutedText)
         }
+    }
+
+    private fun refreshThemeButtons(mode: String) {
+        applySegmentPills(
+            mapOf(
+                CoreLogic.THEME_SYSTEM to themeSystemBtn,
+                CoreLogic.THEME_LIGHT to themeLightBtn,
+                CoreLogic.THEME_DARK to themeDarkBtn
+            ),
+            mode
+        )
     }
 
     private fun renderQaHistory(session: ClassSession) {
@@ -1986,6 +2012,21 @@ class MainActivity : AppCompatActivity() {
             }
             btnBar.addView(delBtn)
             row.addView(btnBar)
+            if (anc.imagePath.isNotBlank() && File(anc.imagePath).isFile) {
+                row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "用这页板书做卷积实验"
+                    setOnClickListener {
+                        convolutionLauncher.launch(Intent(this@MainActivity, ConvolutionActivity::class.java).apply {
+                            putExtra(ConvolutionActivity.EXTRA_BOARD, anc.imagePath)
+                            putExtra(ConvolutionActivity.EXTRA_SOURCE, "${session.courseTitle} · ${anc.timeLabel}")
+                            putExtra(ConvolutionActivity.EXTRA_SESSION_ID, session.id)
+                            if (hasAudio && !LiveState.isListening.value) {
+                                putExtra(ConvolutionActivity.EXTRA_REPLAY_TIME, anc.timeSec)
+                            }
+                        })
+                    }
+                })
+            }
 
             anchorsListLayout.addView(row)
         }
@@ -2090,9 +2131,8 @@ class MainActivity : AppCompatActivity() {
     private fun decodeSampledBitmapFromUri(uri: Uri, maxSide: Int = 1600): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return null
+            val input = contentResolver.openInputStream(uri) ?: return null
+            input.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             val longest = maxOf(bounds.outWidth, bounds.outHeight)
             var sample = 1
@@ -2123,18 +2163,15 @@ class MainActivity : AppCompatActivity() {
         subPanelAnchors.visibility = if (sub == "anchors") View.VISIBLE else View.GONE
         subPanelSummary.visibility = if (sub == "summary") View.VISIBLE else View.GONE
 
-        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
-        val map = mapOf(
-            "transcript" to subTabTranscriptBtn,
-            "chapters" to subTabChaptersBtn,
-            "anchors" to subTabAnchorsBtn,
-            "summary" to subTabSummaryBtn
+        applySegmentPills(
+            mapOf(
+                "transcript" to subTabTranscriptBtn,
+                "chapters" to subTabChaptersBtn,
+                "anchors" to subTabAnchorsBtn,
+                "summary" to subTabSummaryBtn
+            ),
+            sub
         )
-        map.forEach { (key, btn) ->
-            val selected = key == sub
-            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
-            btn.setTextColor(if (selected) Color.WHITE else mutedColor)
-        }
     }
 
     private fun setSummaryViewMode(mode: String) {
@@ -2142,17 +2179,14 @@ class MainActivity : AppCompatActivity() {
         summaryDocContainer.visibility = if (mode == "doc") View.VISIBLE else View.GONE
         summaryMindContainer.visibility = if (mode == "mind") View.VISIBLE else View.GONE
         summaryDeckContainer.visibility = if (mode == "deck") View.VISIBLE else View.GONE
-        val mutedColor = ContextCompat.getColor(this, R.color.home_muted)
-        val modeButtons = mapOf(
-            "doc" to summaryModeDocBtn,
-            "mind" to summaryModeMindBtn,
-            "deck" to summaryModeDeckBtn
+        applySegmentPills(
+            mapOf(
+                "doc" to summaryModeDocBtn,
+                "mind" to summaryModeMindBtn,
+                "deck" to summaryModeDeckBtn
+            ),
+            mode
         )
-        modeButtons.forEach { (key, btn) ->
-            val selected = key == mode
-            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else 0)
-            btn.setTextColor(if (selected) Color.WHITE else mutedColor)
-        }
         if (mode == "mind") {
             mindMapView.setMindNode(NoteFormatter.buildMindMap(LiveState.currentSession.value))
         }
@@ -2164,17 +2198,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun setQaMode(mode: String) {
         qaMode = mode
-        val primary = ContextCompat.getColor(this, R.color.home_primary)
-        val modeButtons = mapOf(
-            CoreLogic.QA_MODE_ASK to qaModeAskBtn,
-            CoreLogic.QA_MODE_SOCRATIC to qaModeSocraticBtn,
-            CoreLogic.QA_MODE_EDIT to qaModeEditBtn
+        applySegmentPills(
+            mapOf(
+                CoreLogic.QA_MODE_ASK to qaModeAskBtn,
+                CoreLogic.QA_MODE_SOCRATIC to qaModeSocraticBtn,
+                CoreLogic.QA_MODE_EDIT to qaModeEditBtn
+            ),
+            mode
         )
-        modeButtons.forEach { (key, btn) ->
-            val selected = key == mode
-            btn.setBackgroundResource(if (selected) R.drawable.bg_segment_active else R.drawable.bg_home_badge)
-            btn.setTextColor(if (selected) Color.WHITE else primary)
-        }
         qaInput.hint = when (mode) {
             CoreLogic.QA_MODE_EDIT -> "输入修改要求（如：把命令总结得更精简，增加易错点对比）"
             CoreLogic.QA_MODE_SOCRATIC -> "说说哪里没想通（如：为什么这里要换元？）"
@@ -2235,7 +2266,7 @@ class MainActivity : AppCompatActivity() {
         val closeBtn = TextView(this).apply {
             text = "关闭"
             textSize = 13f
-            setTextColor(Color.WHITE)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.surface))
             setTypeface(null, android.graphics.Typeface.BOLD)
             background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_brand)
             setPadding(dpPx(12), dpPx(6), dpPx(12), dpPx(6))
@@ -2394,10 +2425,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyUiStyle() {
+        if (UiStyle.isBraun(this)) {
+            findViewById<TextView>(R.id.homeHeroTitle)?.typeface =
+                Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            val cream = Color.parseColor("#F2F0EA")
+            heroTimerText.background = GradientDrawable().apply {
+                setColor(UiStyle.braunWindowColor(this@MainActivity))
+                setStroke(dpPx(1), Color.parseColor("#3A3936"))
+                cornerRadius = dpPx(8).toFloat()
+            }
+            heroTimerText.setTextColor(cream)
+            TextViewCompat.setCompoundDrawableTintList(heroTimerText, ColorStateList.valueOf(cream))
+        }
+        applyRecordButtonStyle(LiveState.isListening.value)
+    }
+
+    private fun applyRecordButtonStyle(listening: Boolean) {
+        val bg = when {
+            listening -> getColor(R.color.red)
+            UiStyle.isBraun(this) -> UiStyle.BRAUN_YELLOW
+            else -> getColor(R.color.home_primary)
+        }
+        val fg = when {
+            listening && UiStyle.isBraun(this) -> Color.parseColor("#F8F7F4")
+            UiStyle.isBraun(this) -> UiStyle.BRAUN_INK
+            else -> getColor(R.color.surface)
+        }
+        recordButton.backgroundTintList = ColorStateList.valueOf(bg)
+        recordButton.setTextColor(fg)
+        recordButton.iconTint = ColorStateList.valueOf(fg)
+        if (UiStyle.isBraun(this)) {
+            recordButton.cornerRadius = dpPx(12)
+        }
+    }
+
     private fun buildMarkerPins(session: ClassSession): List<AudioTimelineScrubberView.MarkerPin> {
-        val amber = ContextCompat.getColor(this, R.color.amber)
-        val purple = Color.parseColor("#7C3AED")
-        val sky = Color.parseColor("#0EA5E9")
+        val braun = UiStyle.isBraun(this)
+        val amber = if (braun) UiStyle.BRAUN_YELLOW else ContextCompat.getColor(this, R.color.amber)
+        val purple = if (braun) Color.parseColor("#EDEBE6") else Color.parseColor("#7A4E73")
+        val sky = if (braun) UiStyle.BRAUN_LED_GREEN else Color.parseColor("#4F6D5A")
         val pins = ArrayList<AudioTimelineScrubberView.MarkerPin>()
         session.emphasisMarksSec.forEach {
             pins.add(AudioTimelineScrubberView.MarkerPin(it, amber))

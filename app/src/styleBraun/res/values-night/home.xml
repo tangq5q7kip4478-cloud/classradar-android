@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="home_ink">#EDEBE6</color>
+    <color name="home_muted">#A9A7A1</color>
+    <color name="home_primary">#EDEBE6</color>
+    <color name="home_mint">#2E2E2C</color>
+    <color name="home_chrome">#1C1C1B</color>
+    <color name="home_border">#3A3936</color>
+    <color name="home_card">#262625</color>
+</resources>

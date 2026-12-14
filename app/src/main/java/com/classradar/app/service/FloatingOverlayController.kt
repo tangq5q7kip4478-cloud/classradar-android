@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.classradar.app.core.CoreLogic
+import com.classradar.app.ui.UiStyle
 import kotlin.math.abs
 
 class FloatingOverlayController(
@@ -63,9 +64,17 @@ class FloatingOverlayController(
                 y = dp(140)
             }
 
+            val isBraun = UiStyle.isBraun(context)
+            val shellFill = if (isBraun) "#F5222221" else "#F21E2019"
+            val shellIdleBorder = if (isBraun) "#4A4945" else "#3E4234"
+            val textLight = if (isBraun) "#F2F0EA" else "#EFEFE8"
+            val chapterTint = if (isBraun) "#F2B300" else "#D1E043"
+            val boxFill = if (isBraun) "#2A2A28" else "#25281F"
+            val boxChapterFill = if (isBraun) "#262624" else "#232B19"
+
             val container = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeBox("#F0102A26", 24f, "#2E4F48", 1.5f)
+                background = makeBox(shellFill, if (isBraun) 14f else 24f, shellIdleBorder, 1.5f)
                 elevation = dp(10).toFloat()
             }
 
@@ -77,7 +86,7 @@ class FloatingOverlayController(
             }
             val pText = TextView(context).apply {
                 text = "⚪ 00:00 · 展开 ▾"
-                setTextColor(Color.parseColor("#E8F6F0"))
+                setTextColor(Color.parseColor(textLight))
                 textSize = 12.5f
                 paint.isFakeBoldText = true
             }
@@ -96,15 +105,15 @@ class FloatingOverlayController(
             }
             val headerTv = TextView(context).apply {
                 text = "⚪ 00:00 · 待机"
-                setTextColor(Color.parseColor("#E8F6F0"))
+                setTextColor(Color.parseColor(textLight))
                 textSize = 12.5f
                 paint.isFakeBoldText = true
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val collapseBtn = makeMiniBtn("收起", "#2E4F48", heightDp = 28) {
+            val collapseBtn = makeMiniBtn("收起", if (isBraun) "#353532" else "#3D4035", heightDp = 28) {
                 setExpanded(false)
             }
-            val closeBtn = makeMiniBtn("✕", "#4B3A3A", heightDp = 28) {
+            val closeBtn = makeMiniBtn("✕", if (isBraun) "#5B332E" else "#563834", heightDp = 28) {
                 onCloseOverlay()
             }
             topRow.addView(headerTv)
@@ -118,21 +127,33 @@ class FloatingOverlayController(
                 layoutParams = LinearLayout.LayoutParams(dp(316), LinearLayout.LayoutParams.WRAP_CONTENT)
             }
             val actionBtnParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            val actionLabels = listOf(
-                Triple("🖼️PPT", "#1D6F63", onCapturePpt),
-                Triple("📷板书", "#0D9488", onOpenCamera),
-                Triple("🔖重点", "#D97706", onMarkKey),
-                Triple("❓不懂", "#7C3AED", onMarkConfused),
-                Triple("↙主页", "#33534D", onOpenHome)
-            )
+            val actionLabels = if (isBraun) {
+                listOf(
+                    Triple("🖼️PPT", "#F2B300", onCapturePpt),
+                    Triple("📷板书", "#353532", onOpenCamera),
+                    Triple("🔖重点", "#353532", onMarkKey),
+                    Triple("❓不懂", "#353532", onMarkConfused),
+                    Triple("↙主页", "#353532", onOpenHome)
+                )
+            } else {
+                listOf(
+                    Triple("🖼️PPT", "#5B6F00", onCapturePpt),
+                    Triple("📷板书", "#4A5D23", onOpenCamera),
+                    Triple("🔖重点", "#B45309", onMarkKey),
+                    Triple("❓不懂", "#7A4E73", onMarkConfused),
+                    Triple("↙主页", "#3D4035", onOpenHome)
+                )
+            }
             actionLabels.forEachIndexed { index, item ->
                 if (index > 0) btnRow.addView(spacer(dp(4)))
+                val btnTextColor = if (isBraun && index == 0) UiStyle.BRAUN_INK else Color.WHITE
                 val btn = makeMiniBtn(
                     label = item.first,
                     bgHex = item.second,
                     heightDp = 36,
                     hPadDp = 2,
                     textSize = 10.5f,
+                    textColor = btnTextColor,
                     onClick = item.third
                 )
                 btn.layoutParams = LinearLayout.LayoutParams(
@@ -145,23 +166,23 @@ class FloatingOverlayController(
 
             val captionTv = TextView(context).apply {
                 text = "等待语音或点击截PPT/拍板书..."
-                setTextColor(Color.parseColor("#E8F6F0"))
+                setTextColor(Color.parseColor(textLight))
                 textSize = 11.5f
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 maxWidth = dp(296)
-                background = makeBox("#163630", 10f, "#28544B", 1f)
+                background = makeBox(boxFill, 10f, shellIdleBorder, 1f)
                 setPadding(dp(10), dp(7), dp(10), dp(7))
             }
 
             val chapterTv = TextView(context).apply {
                 text = ""
-                setTextColor(Color.parseColor("#7CE8D3"))
+                setTextColor(Color.parseColor(chapterTint))
                 textSize = 11f
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 maxWidth = dp(296)
-                background = makeBox("#123B34", 10f, "#28544B", 1f)
+                background = makeBox(boxChapterFill, 10f, shellIdleBorder, 1f)
                 setPadding(dp(10), dp(6), dp(10), dp(6))
                 visibility = View.GONE
                 val lp = LinearLayout.LayoutParams(
@@ -291,12 +312,21 @@ class FloatingOverlayController(
     }
 
     private fun applyRootBackground() {
-        val border = if (listeningActive) "#2EB8A0" else "#2E4F48"
-        rootView?.background = if (expanded) {
-            makeBox("#F0102A26", 16f, border, 1f)
-        } else {
-            makeBox("#F0102A26", 24f, border, 1.5f)
+        val isBraun = UiStyle.isBraun(context)
+        val fill = if (isBraun) "#F5222221" else "#F21E2019"
+        val border = when {
+            listeningActive && isBraun -> "#F2B300"
+            listeningActive -> "#A8BE30"
+            isBraun -> "#4A4945"
+            else -> "#3E4234"
         }
+        val radius = when {
+            expanded && isBraun -> 12f
+            expanded -> 16f
+            isBraun -> 14f
+            else -> 24f
+        }
+        rootView?.background = makeBox(fill, radius, border, if (expanded) 1f else 1.5f)
     }
 
     private fun attachDragListener(target: View, onTap: (() -> Unit)?) {
@@ -349,11 +379,12 @@ class FloatingOverlayController(
         heightDp: Int,
         hPadDp: Int = 10,
         textSize: Float = 11.5f,
+        textColor: Int = Color.WHITE,
         onClick: () -> Unit
     ): TextView =
         TextView(context).apply {
             text = label
-            setTextColor(Color.WHITE)
+            setTextColor(textColor)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, textSize)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
