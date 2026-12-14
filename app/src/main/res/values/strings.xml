@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">课堂雷达</string>
+    <string name="audio_skip_silence">⏭ 跳静音</string>
+    <string name="audio_skip_silence_saved">⏭ 跳静音 -%1$s</string>
+    <string name="audio_skip_silence_on">已开启</string>
+    <string name="audio_skip_silence_off">已关闭</string>
 </resources>

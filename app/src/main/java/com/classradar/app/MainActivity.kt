@@ -74,6 +74,8 @@ import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
 import com.classradar.app.core.NoteFormatter
 import com.classradar.app.core.PdfSlideSyncEngine
+import com.classradar.app.core.SilenceSkipEngine
+import com.classradar.app.core.SilenceSkipEngine.SilenceSpan
 import com.classradar.app.core.SpacedRepetitionEngine
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
@@ -93,22 +95,29 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_OPEN_CAMERA = "open_camera"
+        private const val SILENCE_BLOCK_MS = 200
     }
 
     private lateinit var repo: AppRepository
@@ -137,6 +146,10 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var loadedAudioPath = ""
     private var loadedAudioSessionId = ""
+    private var silenceAnalysisJob: Job? = null
+    private var silenceSpans: List<SilenceSpan> = emptyList()
+    private var skipSilenceEnabled = false
+    private var silenceSavedSeconds = 0
     private var audioLoop: LoopRange? = null
     private var draftA: Int? = null
     private var draftB: Int? = null
@@ -152,17 +165,22 @@ class MainActivity : AppCompatActivity() {
                     var posMs = mp.currentPosition.coerceAtLeast(0)
                     val durMs = mp.duration.coerceAtLeast(1)
                     val range = audioLoop
-                    if (!isUserSeekingAudio && range != null && AudioLoopEngine.shouldWrap(posMs, range)) {
-                        posMs = range.startMs
-                        mp.seekTo(posMs.toLong(), MediaPlayer.SEEK_CLOSEST)
-                    }
-                    pdfDialog?.onPlayback(posMs / 1000, playing = true)
                     if (!isUserSeekingAudio) {
+                        val jumpMs = when {
+                            range != null && AudioLoopEngine.shouldWrap(posMs, range) -> range.startMs
+                            skipSilenceEnabled -> SilenceSkipEngine.nextPlaybackPositionMs(posMs, silenceSpans, range)
+                            else -> null
+                        }
+                        if (jumpMs != null) {
+                            mp.seekTo(jumpMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                            posMs = jumpMs
+                        }
                         audioScrubber.setProgressMs(posMs)
                         audioTimeText.text =
                             "${CoreLogic.formatClock(posMs / 1000)} / ${CoreLogic.formatClock(durMs / 1000)}"
                     }
-                    audioUiHandler.postDelayed(this, if (range?.enabled == true) 120L else 250L)
+                    pdfDialog?.onPlayback(posMs / 1000, playing = true)
+                    audioUiHandler.postDelayed(this, if (range?.enabled == true || skipSilenceEnabled) 120L else 250L)
                 }
             } catch (_: IllegalStateException) {
             }
@@ -204,6 +222,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var audioPlayPauseBtn: TextView
     private lateinit var audioFwd5Btn: TextView
     private lateinit var audioSpeedBtn: TextView
+    private lateinit var audioSkipSilenceBtn: TextView
     private lateinit var audioLoopToggleBtn: TextView
     private lateinit var audioLoopStatusText: TextView
 
@@ -550,6 +569,8 @@ class MainActivity : AppCompatActivity() {
         audioPlayPauseBtn = findViewById(R.id.audioPlayPauseBtn)
         audioFwd5Btn = findViewById(R.id.audioFwd5Btn)
         audioSpeedBtn = findViewById(R.id.audioSpeedBtn)
+        audioSkipSilenceBtn = findViewById(R.id.audioSkipSilenceBtn)
+        updateSkipSilenceButton()
         audioLoopToggleBtn = findViewById(R.id.audioLoopToggleBtn)
         audioLoopStatusText = findViewById(R.id.audioLoopStatusText)
 
@@ -679,6 +700,12 @@ class MainActivity : AppCompatActivity() {
         audioBack5Btn.setOnClickListener { nudgeAudioByMs(-5000) }
         audioFwd5Btn.setOnClickListener { nudgeAudioByMs(5000) }
         audioSpeedBtn.setOnClickListener { cycleAudioSpeed() }
+        audioSkipSilenceBtn.setOnClickListener {
+            if (ensurePlayerPrepared(LiveState.currentSession.value.audioPath) != null) {
+                skipSilenceEnabled = !skipSilenceEnabled
+                updateSkipSilenceButton()
+            }
+        }
         findViewById<TextView>(R.id.audioLoopSetABtn).setOnClickListener { markLoopPoint(isStart = true) }
         findViewById<TextView>(R.id.audioLoopSetBBtn).setOnClickListener { markLoopPoint(isStart = false) }
         audioLoopToggleBtn.setOnClickListener { toggleAudioLoop() }
@@ -2848,10 +2875,96 @@ class MainActivity : AppCompatActivity() {
                 mediaPlayer = this
                 loadedAudioPath = path
                 loadedAudioSessionId = session.id
+                analyzeAudioSilence(path, session.id, duration)
             }
         } catch (e: Exception) {
             toast("音频加载失败：${e.message}")
             null
+        }
+    }
+
+    private fun analyzeAudioSilence(path: String, sessionId: String, durationMs: Int) {
+        silenceAnalysisJob = lifecycleScope.launch {
+            val spans = withContext(Dispatchers.IO) {
+                try {
+                    readWavSilenceSpans(File(path))
+                } catch (_: IOException) {
+                    emptyList()
+                }
+            }
+            val session = LiveState.currentSession.value
+            if (loadedAudioPath != path || loadedAudioSessionId != sessionId ||
+                session.audioPath != path || session.id != sessionId
+            ) return@launch
+            silenceSpans = spans
+            silenceSavedSeconds = SilenceSkipEngine.estimateSavedSeconds(spans, durationMs)
+            audioScrubber.setSilenceSpans(spans)
+            updateSkipSilenceButton()
+        }
+    }
+
+    private suspend fun readWavSilenceSpans(file: File): List<SilenceSpan> {
+        val context = currentCoroutineContext()
+        DataInputStream(file.inputStream().buffered()).use { input ->
+            val headerBytes = ByteArray(44)
+            input.readFully(headerBytes)
+            val header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val channels = header.getShort(22).toInt()
+            val sampleRate = header.getInt(24)
+            if (String(headerBytes, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                String(headerBytes, 8, 8, Charsets.US_ASCII) != "WAVEfmt " ||
+                String(headerBytes, 36, 4, Charsets.US_ASCII) != "data" ||
+                header.getInt(16) != 16 || header.getShort(20).toInt() != 1 ||
+                header.getShort(34).toInt() != 16 || channels !in 1..2 ||
+                sampleRate !in 8_000..384_000 || sampleRate % 5 != 0 ||
+                header.getShort(32).toInt() != channels * 2
+            ) return emptyList()
+
+            val dataBytes = (header.getInt(40).toLong() and 0xFFFF_FFFFL)
+                .coerceAtMost((file.length() - headerBytes.size).coerceAtLeast(0L))
+            val samplesPerBlock = sampleRate * SILENCE_BLOCK_MS / 1000 * channels
+            val block = ByteArray(samplesPerBlock * 2)
+            val pcm = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            // A partial final block must not extend a span beyond the audio it represents.
+            val rms = IntArray((dataBytes / block.size).toInt()) {
+                context.ensureActive()
+                input.readFully(block)
+                var sumSquares = 0L
+                for (i in 0 until samplesPerBlock) {
+                    val sample = pcm.get(i).toInt()
+                    sumSquares += sample * sample
+                }
+                sqrt(sumSquares.toDouble() / samplesPerBlock).toInt()
+            }
+            return SilenceSkipEngine.detectSpansFromRmsBlocks(rms, blockDurationMs = SILENCE_BLOCK_MS)
+        }
+    }
+
+    private fun updateSkipSilenceButton() {
+        val enabled = skipSilenceEnabled
+        val saved = silenceSavedSeconds
+        val braun = UiStyle.isBraun(this)
+        audioSkipSilenceBtn.apply {
+            isSelected = enabled
+            text = if (enabled && silenceSpans.isNotEmpty()) {
+                val amount = if (saved >= 60) "${saved / 60}m${saved % 60}s" else "${saved}s"
+                getString(R.string.audio_skip_silence_saved, amount)
+            } else {
+                getString(R.string.audio_skip_silence)
+            }
+            ViewCompat.setStateDescription(this, getString(
+                if (enabled) R.string.audio_skip_silence_on else R.string.audio_skip_silence_off
+            ))
+            backgroundTintList = if (enabled) {
+                ColorStateList.valueOf(if (braun) UiStyle.BRAUN_YELLOW else getColor(R.color.home_primary))
+            } else {
+                null
+            }
+            setTextColor(when {
+                !enabled -> getColor(R.color.home_primary)
+                braun -> UiStyle.BRAUN_INK
+                else -> getColor(R.color.surface)
+            })
         }
     }
 
@@ -3031,6 +3144,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun releaseAudioPlayer() {
         audioUiHandler.removeCallbacks(audioTicker)
+        silenceAnalysisJob?.cancel()
+        silenceAnalysisJob = null
         try {
             mediaPlayer?.stop()
         } catch (_: Throwable) {
@@ -3043,6 +3158,11 @@ class MainActivity : AppCompatActivity() {
         loadedAudioPath = ""
         loadedAudioSessionId = ""
         isUserSeekingAudio = false
+        skipSilenceEnabled = false
+        silenceSavedSeconds = 0
+        silenceSpans = emptyList()
+        audioScrubber.setSilenceSpans(emptyList())
+        updateSkipSilenceButton()
         setAudioLoop(null)
     }
 

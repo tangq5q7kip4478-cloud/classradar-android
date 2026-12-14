@@ -3,6 +3,7 @@ package com.classradar.app.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -10,7 +11,9 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.classradar.app.R
+import com.classradar.app.core.SilenceSkipEngine.SilenceSpan
 import kotlin.math.cos
 import kotlin.math.roundToInt
 
@@ -39,6 +42,20 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
     private val surfaceColor = ContextCompat.getColor(context, R.color.surface)
     private val isBraun = UiStyle.isBraun(context)
     private val windowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val silenceBaseColor = if (isBraun) UiStyle.braunWindowColor(context) else surfaceColor
+    private val silenceTint = if (isBraun) {
+        Color.rgb(166, 163, 153)
+    } else {
+        ColorUtils.blendARGB(ContextCompat.getColor(context, R.color.home_muted), playedColor, 0.25f)
+    }
+    private val silenceFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ColorUtils.blendARGB(silenceBaseColor, silenceTint, 0.13f)
+    }
+    private val silenceEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ColorUtils.blendARGB(silenceBaseColor, silenceTint, 0.48f)
+        strokeWidth = dpF(1f)
+        if (isBraun) pathEffect = DashPathEffect(floatArrayOf(dpF(3f), dpF(2f)), 0f)
+    }
 
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -64,6 +81,7 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
 
     private val levels = FloatArray(BAR_COUNT)
     private var pins: List<MarkerPin> = emptyList()
+    private var silenceSpans: List<SilenceSpan> = emptyList()
     private var durationMs = 0
     private var positionMs = 0
     private var dragging = false
@@ -90,6 +108,11 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
             this.positionMs = clamped
             invalidate()
         }
+    }
+
+    fun setSilenceSpans(spans: List<SilenceSpan>) {
+        silenceSpans = spans
+        invalidate()
     }
 
     fun setLoopRange(startMs: Int?, endMs: Int?, enabled: Boolean) {
@@ -159,6 +182,7 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
         }
         val playedRight = padH + contentW * progressRatio
 
+        if (durationMs > 0) drawSilenceSpans(canvas, padH, contentW, barsTop, barsBottom)
         for (i in 0 until BAR_COUNT) {
             val minLevel = if (isBraun) 0.30f else 0.05f
             val level = levels[i].coerceIn(minLevel, 1f)
@@ -192,6 +216,20 @@ class AudioTimelineScrubberView @JvmOverloads constructor(
             canvas.drawCircle(cursorX, trackY, dpF(5f), dotPaint)
             dotPaint.style = Paint.Style.FILL
             drawLoop(canvas, padH, contentW, barsTop, barsBottom)
+        }
+    }
+
+    private fun drawSilenceSpans(canvas: Canvas, left: Float, width: Float, top: Float, bottom: Float) {
+        for (span in silenceSpans) {
+            val start = span.startMs.coerceIn(0, durationMs)
+            val end = span.endMs.coerceIn(0, durationMs)
+            if (end <= start) continue
+            val x1 = left + width * (start.toFloat() / durationMs)
+            val x2 = left + width * (end.toFloat() / durationMs)
+            val right = maxOf(x2, x1 + dpF(1f)).coerceAtMost(left + width)
+            val edgeY = bottom - dpF(0.5f)
+            canvas.drawRect(x1, top, right, edgeY, silenceFill)
+            canvas.drawLine(x1, edgeY, right, edgeY, silenceEdge)
         }
     }
 
