@@ -77,6 +77,7 @@ import com.classradar.app.core.PdfSlideSyncEngine
 import com.classradar.app.core.SilenceSkipEngine
 import com.classradar.app.core.SilenceSkipEngine.SilenceSpan
 import com.classradar.app.core.SpacedRepetitionEngine
+import com.classradar.app.core.StudyForecastEngine
 import com.classradar.app.data.AppRepository
 import com.classradar.app.data.LiveState
 import com.classradar.app.data.PdfFiles
@@ -86,10 +87,12 @@ import com.classradar.app.ui.AudioTimelineScrubberView
 import com.classradar.app.ui.BoardAnnotateDialog
 import com.classradar.app.ui.BoardScannerDialog
 import com.classradar.app.ui.DailyReviewDialog
+import com.classradar.app.ui.FocusTimerDialog
 import com.classradar.app.ui.LiveWaveformView
 import com.classradar.app.ui.MarkdownNoteRenderer
 import com.classradar.app.ui.MindMapView
 import com.classradar.app.ui.PdfCoursewareDialog
+import com.classradar.app.ui.RetentionForecastView
 import com.classradar.app.ui.StudyHeatmapView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
@@ -303,6 +306,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dashDueValue: TextView
     private lateinit var dashWeekMinValue: TextView
     private lateinit var startDailyReviewBtn: MaterialButton
+    private lateinit var startFocusTimerBtn: MaterialButton
+    private lateinit var retentionForecastView: RetentionForecastView
+    private lateinit var forecastDetailText: TextView
+    private var focusTimerDialog: FocusTimerDialog? = null
     private lateinit var studyHeatmapView: StudyHeatmapView
     private lateinit var heatmapDetailText: TextView
     private lateinit var courseMasteryCard: LinearLayout
@@ -491,6 +498,8 @@ class MainActivity : AppCompatActivity() {
         fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
         pdfDialog?.dismiss()
         boardScanner?.dismiss()
+        focusTimerDialog?.dismiss()
+        focusTimerDialog = null
         releaseAudioPlayer()
         super.onDestroy()
     }
@@ -651,6 +660,9 @@ class MainActivity : AppCompatActivity() {
         dashDueValue = findViewById(R.id.dashDueValue)
         dashWeekMinValue = findViewById(R.id.dashWeekMinValue)
         startDailyReviewBtn = findViewById(R.id.startDailyReviewBtn)
+        startFocusTimerBtn = findViewById(R.id.startFocusTimerBtn)
+        retentionForecastView = findViewById(R.id.retentionForecastView)
+        forecastDetailText = findViewById(R.id.forecastDetailText)
         studyHeatmapView = findViewById(R.id.studyHeatmapView)
         heatmapDetailText = findViewById(R.id.heatmapDetailText)
         courseMasteryCard = findViewById(R.id.courseMasteryCard)
@@ -773,6 +785,7 @@ class MainActivity : AppCompatActivity() {
         fcRateEasyBtn.setOnClickListener { rateCurrentFlashcard(SpacedRepetitionEngine.QUALITY_EASY) }
 
         startDailyReviewBtn.setOnClickListener { startDailyReview() }
+        startFocusTimerBtn.setOnClickListener { startFocusTimer() }
 
         qaModeAskBtn.setOnClickListener { setQaMode(CoreLogic.QA_MODE_ASK) }
         qaModeSocraticBtn.setOnClickListener { setQaMode(CoreLogic.QA_MODE_SOCRATIC) }
@@ -2778,6 +2791,10 @@ class MainActivity : AppCompatActivity() {
                 button.iconTint = ColorStateList.valueOf(UiStyle.BRAUN_INK)
                 button.cornerRadius = dpPx(8)
             }
+            startFocusTimerBtn.backgroundTintList = ColorStateList.valueOf(UiStyle.braunWindowColor(this))
+            startFocusTimerBtn.strokeColor = yellow
+            startFocusTimerBtn.setTextColor(UiStyle.BRAUN_YELLOW)
+            startFocusTimerBtn.cornerRadius = dpPx(8)
             audioPlayPauseBtn.backgroundTintList = yellow
             audioPlayPauseBtn.setTextColor(UiStyle.BRAUN_INK)
             for (value in listOf(dashStreakValue, dashDueValue, dashWeekMinValue)) {
@@ -3527,6 +3544,13 @@ class MainActivity : AppCompatActivity() {
             "点按热力图格子查看当天明细"
         }
 
+        val forecast = StudyForecastEngine.buildSevenDayForecast(sessions, todayEpochDay)
+        retentionForecastView.onDaySelected = { day ->
+            forecastDetailText.text = "${day.label} · 到期 ${day.dueCount} 张 · 优先 ${day.urgentCount} 张 · " +
+                "保持率 ${day.avgRetentionPercent}%\n知识健康度 ${forecast.knowledgeHealthScore}/100"
+        }
+        retentionForecastView.setForecast(forecast.days)
+
         renderCourseMastery(snapshot.courseRows)
     }
 
@@ -3536,7 +3560,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             " · ${cell.courseTitles.joinToString("、")}"
         }
-        return "${cell.dateLabel} · 听课 ${cell.studyMinutes} 分钟 · 复习 ${cell.reviewCount} 张$courses"
+        return "${cell.dateLabel} · 听课 ${cell.studyMinutes} 分钟 · 复习记录 ${cell.reviewCount} 次$courses"
     }
 
     private fun renderCourseMastery(rows: List<SpacedRepetitionEngine.CourseMasteryRow>) {
@@ -3630,6 +3654,20 @@ class MainActivity : AppCompatActivity() {
             }
             courseMasteryRowsLayout.addView(item)
         }
+    }
+
+    private fun startFocusTimer() {
+        if (focusTimerDialog?.isShowing == true) return
+        val dialog = FocusTimerDialog(this) { minutes ->
+            repo.recordReviewEvent(LocalDate.now().toEpochDay(), 1)
+            renderArchiveDashboard(repo.listSessions())
+            toast("专注复习 $minutes 分钟 · 已计入今日复习")
+        }
+        focusTimerDialog = dialog
+        dialog.setOnDismissListener {
+            if (focusTimerDialog === dialog) focusTimerDialog = null
+        }
+        dialog.show()
     }
 
     private fun startDailyReview() {

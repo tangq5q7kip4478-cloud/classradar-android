@@ -1846,19 +1846,66 @@
                             </LinearLayout>
                         </LinearLayout>
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/startDailyReviewBtn"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:text="🧠 开始今日到期复习"
-                            android:textColor="@color/surface"
-                            android:textSize="13sp"
-                            android:textStyle="bold"
-                            app:backgroundTint="@color/home_primary"
-                            app:cornerRadius="14dp" />
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/startDailyReviewBtn"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="🧠 今日复习"
+                                android:textColor="@color/surface"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="@color/home_primary"
+                                app:cornerRadius="14dp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/startFocusTimerBtn"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="⏱ 专注复习"
+                                android:textColor="@color/home_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                app:cornerRadius="14dp"
+                                app:strokeColor="@color/home_primary" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:text="未来 7 天 · 遗忘负荷预测"
+                            android:textColor="@color/home_ink"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <com.classradar.app.ui.RetentionForecastView
+                            android:id="@+id/retentionForecastView"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp" />
+
+                        <TextView
+                            android:id="@+id/forecastDetailText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:accessibilityLiveRegion="polite"
+                            android:textColor="@color/home_muted"
+                            android:textSize="11.5sp" />
 
                         <com.classradar.app.ui.StudyHeatmapView
                             android:id="@+id/studyHeatmapView"
