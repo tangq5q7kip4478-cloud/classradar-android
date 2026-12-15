@@ -1,4 +1,4 @@
-# ClassRadar 课堂雷达（v1.6.0）
+# ClassRadar 课堂雷达（v1.7.0）
 
 专为安卓手机打造的 **「悬浮窗 + 屏幕 PPT 联动 + 拍照锚定 + 即时小结 + 可运行板书卷积实验 + 锁屏听记 + 主动回忆复习」** AI 课堂笔记应用：边看手机上的电子课件/网课边后台录音，随时一键把屏幕上正在讲的 PPT 或黑板照片与老师原话强绑定；支持在课堂板书上直接运行 3×3 图像卷积实验与逐像素乘加验算，停录自动同步一份 WAV 录音到手机 `Download/ClassRadar/`（卸载也不丢失），课后支持原生富文本纪要、可勾选复盘清单、思维脑图缩放、叠卡闪卡与四选一自测、启发式 AI 助教、本地原声倍速回放、JSON 归档备份恢复与深浅护眼双主题。
 
@@ -7,9 +7,19 @@
 ## 直接下载 APK（Android 8.0+）
 
 - **Releases 发布页（推荐）**：https://github.com/tangq5q7kip4478-cloud/classradar-android/releases/latest
-- **直接下载安装包（v1.6.0）**：[ClassRadar-v1.6.0.apk](https://github.com/tangq5q7kip4478-cloud/classradar-android/releases/download/v1.6.0/ClassRadar-v1.6.0.apk)
+- **直接下载安装包（v1.7.0）**：[ClassRadar-v1.7.0.apk](https://github.com/tangq5q7kip4478-cloud/classradar-android/releases/download/v1.7.0/ClassRadar-v1.7.0.apk)
 
 > 无需解压，手机端下载 `.apk` 后点击即可安装（从 `v1.4.1` 起已启用固定云端签名，后续版本可直接覆盖升级不丢数据）。
+
+---
+
+## v1.7.0 课件精学工作台与稳定性加固
+
+- **原生 PDF 课件同步讲义台与音页锚定**：导入课堂 PDF 讲义，支持讲义翻页与录音时间轴、课程锚点双向联动。
+- **板书扫描与遮挡测验工具**：新增板书矫正扫描、`BoardOcclusionEngine` 遮挡自测、几何标注工具及 `.occ.json` 事务化持久化回滚保护，防止写入中断丢失板书与遮挡数据。
+- **离线跳静音精听与 A-B 复读**：内置 `SilenceSkipEngine`（统一 38 dB 静音阈值）与停顿可视化时间轴，支持跳过静音段与重点片段 A-B 循环精听。
+- **复习预测、专注计时与讲义导出**：新增 SM-2 记忆曲线预测（`StudyForecastEngine` / `RetentionForecastView`）、横竖屏不中断的专注计时器（`FocusTimerDialog`）、交互式 `MindMapView` 脑图与 A4 排版 PDF 讲义导出。
+- **悬浮窗贴边与双主题细节优化**：新增 `FloatingSnapEngine` 悬浮球贴边吸附、悬浮分贝计，以及燕麦纸感与 Braun 风格细节打磨。
 
 ---
 

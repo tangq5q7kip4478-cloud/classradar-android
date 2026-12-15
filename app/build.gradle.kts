@@ -21,8 +21,8 @@ android {
         applicationId = "com.classradar.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.7.0"
         manifestPlaceholders["launcherLabel"] = "@string/app_name"
         resValue("string", "ui_style", if (isBraunStyle) "braun" else "granola")
     }
