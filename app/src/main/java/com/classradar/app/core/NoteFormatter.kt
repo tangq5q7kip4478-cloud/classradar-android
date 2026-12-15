@@ -19,7 +19,9 @@ object NoteFormatter {
     data class MindNode(
         val title: String,
         val children: List<MindNode> = emptyList(),
-        val fullTitle: String = title
+        val fullTitle: String = title,
+        val anchorId: String? = null,
+        val chapterId: String? = null
     )
 
     private val headingRegex = Regex("""^(#{1,4})\s+(.+)$""")
@@ -184,14 +186,15 @@ object NoteFormatter {
                     "[${chapter.timeRangeLabel}] ${chapter.title}",
                     18,
                     chapter.bullets.take(4).map { mindNode(stripMarkdown(it), 24) }
-                )
+                ).copy(chapterId = chapter.id)
             })
         }
 
         if (session.anchors.isNotEmpty()) {
             return root.copy(children = session.anchors.take(6).map { anchor ->
                 val label = anchor.caption.ifBlank { CoreLogic.anchorKindLabel(anchor.kind) }
-                mindNode("[${anchor.timeLabel}] ${stripMarkdown(label)}", 20)
+                val page = if (anchor.pageNum > 0) "P.${anchor.pageNum} " else ""
+                mindNode("[${anchor.timeLabel}] $page${stripMarkdown(label)}", 20).copy(anchorId = anchor.id)
             })
         }
 

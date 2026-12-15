@@ -1,6 +1,7 @@
 package com.classradar.app.core
 
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -18,19 +19,21 @@ class AudioRhythmEngine(private val bucketSeconds: Int = 5) {
         val speechRatio: Double
     )
 
-    private companion object {
-        const val MIN_DB = 25.0
-        const val MAX_DB = 95.0
-        const val BASELINE_ALPHA = 0.08
-        const val MIN_BASELINE_FRAMES = 6
-        const val SPIKE_DELTA_DB = 6.5
-        const val SPIKE_MIN_DB = 62.0
-        const val SPIKE_MIN_GAP_SEC = 12
-        const val SILENCE_DB = 38.0
-        const val SPEECH_DB = 45.0
-        const val SPEECH_RATIO_THRESHOLD = 0.45
-        const val ACTIVITY_WINDOW = 20
-        const val MAX_BUCKETS = 1440
+    companion object {
+        private const val MIN_DB = 25.0
+        private const val MAX_DB = 95.0
+        private const val BASELINE_ALPHA = 0.08
+        private const val MIN_BASELINE_FRAMES = 6
+        private const val SPIKE_DELTA_DB = 6.5
+        private const val SPIKE_MIN_DB = 62.0
+        private const val SPIKE_MIN_GAP_SEC = 12
+        private const val SILENCE_DB = 38.0
+        // Round down so that a block straddling the live pause threshold is preserved.
+        internal val silenceRmsExclusive = (32768 * (10.0.pow((SILENCE_DB - 90.0) / 20.0) - 1e-6)).toInt()
+        private const val SPEECH_DB = 45.0
+        private const val SPEECH_RATIO_THRESHOLD = 0.45
+        private const val ACTIVITY_WINDOW = 20
+        private const val MAX_BUCKETS = 1440
     }
 
     private val safeBucketSeconds = bucketSeconds.coerceAtLeast(1)

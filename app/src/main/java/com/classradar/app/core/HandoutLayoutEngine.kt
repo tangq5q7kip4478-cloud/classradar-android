@@ -16,6 +16,14 @@ object HandoutLayoutEngine {
 
     data class HandoutPage(val pageNumber: Int, val totalPages: Int, val blocks: List<HandoutBlock>)
 
+    data class Extras(val notes: Boolean = false, val transcript: Boolean = false)
+
+    fun hasBody(session: ClassSession, extras: Extras = Extras()): Boolean =
+        session.chapters.isNotEmpty() || session.flashcards.isNotEmpty() || session.anchors.isNotEmpty() ||
+            NoteFormatter.parseBlocks(session.summary).isNotEmpty() ||
+            (extras.notes && session.extraNotes.isNotBlank()) ||
+            (extras.transcript && session.segments.any { it.text.isNotBlank() })
+
     private const val THUMBNAIL_LINES = 6
 
     fun wrapText(text: String, maxCharsPerLine: Int = 40): List<String> {
@@ -52,7 +60,8 @@ object HandoutLayoutEngine {
     fun paginate(
         session: ClassSession,
         maxLinesPerPage: Int = 42,
-        maxCharsPerLine: Int = 40
+        maxCharsPerLine: Int = 40,
+        extras: Extras = Extras()
     ): List<HandoutPage> {
         val budget = maxLinesPerPage.coerceAtLeast(1)
         val blocks = buildList {
@@ -125,6 +134,16 @@ object HandoutLayoutEngine {
                         }
                     }
                     addText(BlockKind.ANCHOR, text, anchor.imagePath, anchor.timeLabel)
+                }
+            }
+            if (extras.notes && session.extraNotes.isNotBlank()) {
+                addText(BlockKind.SECTION, "个人笔记")
+                addText(BlockKind.PARAGRAPH, session.extraNotes)
+            }
+            if (extras.transcript && session.segments.any { it.text.isNotBlank() }) {
+                addText(BlockKind.SECTION, "课堂字幕")
+                for (segment in session.segments) {
+                    if (segment.text.isNotBlank()) addText(BlockKind.PARAGRAPH, "[${segment.timeLabel}] ${segment.text}")
                 }
             }
         }

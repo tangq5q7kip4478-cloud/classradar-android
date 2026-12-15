@@ -54,14 +54,14 @@ class StudyForecastEngineTest {
     }
 
     @Test
-    fun urgencyCountsOnlyDueCardsWithLowRetentionOrOverdueSchedule() {
+    fun urgencyCountsOverdueNewAndFailedReviewsOnlyWhenDue() {
         val summary = forecast(
             card(today - 1, last = today - 2, interval = 20),
             card(today, last = today - 1, interval = 1),
-            card(today, last = today - 1, interval = 10),
+            card(today, last = today - 1, interval = 10).copy(repetitions = 1),
             card(),
             card(today + 2, last = today, interval = 2),
-            card(today + 2, last = today, interval = 10)
+            card(today + 2, last = today, interval = 10).copy(repetitions = 1)
         )
         assertEquals(4, summary.days[0].dueCount)
         assertEquals(3, summary.urgentTodayCount)
@@ -136,4 +136,37 @@ class StudyForecastEngineTest {
 
     private fun card(next: Long = 0, last: Long = 0, interval: Int = 0) =
         Flashcard("$next-$last-$interval", "问", "答", intervalDays = interval, nextReviewEpochDay = next, lastReviewedEpochDay = last)
+    @Test fun realSm2SchedulesSeparatePriorityFromDueCounts() {
+        val cards = listOf(0, 3, 4, 5).map {
+            com.classradar.app.core.SpacedRepetitionEngine.applySm2(card(), it, today)
+        }
+        val days = forecast(*cards.toTypedArray()).days
+        assertEquals(3, days[1].dueCount)
+        assertEquals(1, days[1].urgentCount)
+        assertEquals(1, days[3].dueCount)
+        assertEquals(0, days[3].urgentCount)
+    }
+    @Test fun retainedCountdownPreservesDeadlineAndPausedMilliseconds() {
+        val timer = StudyForecastEngine.FocusCountdown(15)
+        timer.toggle(1000)
+        timer.sync(1750)
+        timer.toggle(2250)
+        timer.sync(50000)
+        assertEquals(898750L, timer.remainingMs)
+        timer.toggle(50000)
+        assertEquals(null, timer.sync(948749))
+        assertEquals(15, timer.sync(950000))
+        assertEquals(null, timer.sync(951000))
+        assertEquals(null, timer.finish(951000))
+    }
+
+    @Test fun earlyCompletionAfterReattachmentIsRecordedOnce() {
+        val timer = StudyForecastEngine.FocusCountdown()
+        timer.toggle(0)
+        assertEquals(2, timer.finish(61000))
+        assertEquals(null, timer.sync(1600000))
+        timer.reset(45)
+        assertEquals(2700000L, timer.remainingMs)
+        assertFalse(timer.state.completed)
+    }
 }

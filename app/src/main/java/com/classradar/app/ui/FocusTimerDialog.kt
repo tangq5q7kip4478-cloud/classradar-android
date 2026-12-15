@@ -31,8 +31,13 @@ import com.classradar.app.core.StudyForecastEngine.FocusTimerState
 import com.google.android.material.button.MaterialButton
 import kotlin.math.roundToInt
 
+class FocusTimerModel : androidx.lifecycle.ViewModel() {
+    var countdown: StudyForecastEngine.FocusCountdown? = null
+}
+
 class FocusTimerDialog(
     context: Context,
+    private val countdown: StudyForecastEngine.FocusCountdown,
     private val onFocusCompleted: (minutes: Int) -> Unit
 ) : AppCompatDialog(context, R.style.Theme_ClassRadar) {
     private val braun = UiStyle.isBraun(this.context)
@@ -48,10 +53,8 @@ class FocusTimerDialog(
     private lateinit var status: TextView
     private lateinit var toggle: MaterialButton
     private lateinit var finish: MaterialButton
-    private var minutes = 25
-    private var state = StudyForecastEngine.createTimer(minutes)
-    private var remainingMs = state.totalSec * 1000L
-    private var deadlineMs = 0L
+    private val minutes get() = countdown.state.totalSec / 60
+    private val state get() = countdown.state
     private val tick = Runnable { updateCountdown() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,6 +116,7 @@ class FocusTimerDialog(
 
     override fun onStart() {
         super.onStart()
+        if (state.running) updateCountdown()
         window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.CENTER)
@@ -133,58 +137,37 @@ class FocusTimerDialog(
     }
 
     private fun toggleTimer() {
-        if (state.running) {
-            syncCountdown()
-            handler.removeCallbacks(tick)
-        }
-        if (state.completed) return
-        state = StudyForecastEngine.toggleTimer(state)
-        if (state.running) {
-            deadlineMs = SystemClock.elapsedRealtime() + remainingMs
-            scheduleTick()
-        }
+        handler.removeCallbacks(tick)
+        countdown.toggle(SystemClock.elapsedRealtime())?.let(onFocusCompleted)
+        if (state.running) scheduleTick()
         render(animate = true)
     }
 
     private fun resetTimer(preset: Int) {
         handler.removeCallbacks(tick)
-        minutes = preset
-        state = StudyForecastEngine.createTimer(minutes)
-        remainingMs = state.totalSec * 1000L
+        countdown.reset(preset)
         render(animate = false)
     }
 
     private fun updateCountdown() {
-        syncCountdown()
+        countdown.sync(SystemClock.elapsedRealtime())?.let(onFocusCompleted)
+        render(animate = true)
         if (state.running) scheduleTick()
     }
 
-    private fun syncCountdown() {
-        if (!state.running) return
-        remainingMs = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        val secondsLeft = ((remainingMs + 999) / 1000).toInt()
-        state = StudyForecastEngine.tickTimer(state, state.remainingSec - secondsLeft)
-        render(animate = true)
-        if (state.completed) onFocusCompleted(minutes)
-    }
-
     private fun scheduleTick() {
-        val nextSecondMs = deadlineMs - (state.remainingSec - 1) * 1000L
-        handler.postDelayed(tick, (nextSecondMs - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, (countdown.nextTickMs - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
     }
 
     private fun finishEarly() {
-        if (state.running) syncCountdown()
-        if (state.completed) return
         handler.removeCallbacks(tick)
-        val elapsedMs = state.totalSec * 1000L - remainingMs
-        state = state.copy(running = false, completed = true)
+        countdown.finish(SystemClock.elapsedRealtime())?.let(onFocusCompleted)
         render(animate = false)
-        onFocusCompleted(((elapsedMs + 59_999) / 60_000).toInt().coerceAtLeast(1))
     }
 
     private fun render(animate: Boolean) {
-        val started = state.running || remainingMs < state.totalSec * 1000L
+        val started = state.running || countdown.remainingMs < state.totalSec * 1000L
         val nextStatus = when {
             state.completed -> "本次专注已记录"
             state.running -> "专注中"

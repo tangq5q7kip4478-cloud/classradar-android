@@ -25,16 +25,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.classradar.app.R
 import com.classradar.app.core.BoardOcclusionEngine
 import com.classradar.app.core.BoardOcclusionEngine.OcclusionBox
+import com.classradar.app.data.BoardFiles
 import com.classradar.app.ui.BoardAnnotateCanvasView.ToolMode
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 object BoardAnnotateDialog {
-    private const val MAX_SIDECAR_BYTES = 1_048_576L
-
     fun show(context: Context, imagePath: String, title: String, onSaved: () -> Unit) {
         val dialog = Dialog(context, R.style.Theme_ClassRadar)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -240,7 +235,7 @@ object BoardAnnotateDialog {
                 file
             }.getOrNull()
             val decoded = image?.let { decodeSampledBitmap(it.path, 1800) }
-            val boxes = if (image != null && decoded != null) loadOcclusions(image) else emptyList()
+            val boxes = image?.let { runCatching { BoardFiles.load(it) }.getOrNull() }
             main.post {
                 if (!dialog.isShowing) {
                     decoded?.recycle()
@@ -249,6 +244,12 @@ object BoardAnnotateDialog {
                 if (image == null || decoded == null) {
                     dialog.dismiss()
                     Toast.makeText(context, "图片加载失败", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                if (boxes == null) {
+                    decoded.recycle()
+                    dialog.dismiss()
+                    Toast.makeText(context, "遮挡数据读取失败，已保留原文件", Toast.LENGTH_LONG).show()
                     return@post
                 }
                 source = decoded
@@ -267,13 +268,15 @@ object BoardAnnotateDialog {
                         Toast.makeText(context, "暂无可保存的批注", Toast.LENGTH_SHORT).show()
                         return@setOnClickListener
                     }
-                    val latest = canvasView.getOcclusionBoxes()
+                    val latest = if (canvasView.hasMaskChanges()) canvasView.getOcclusionBoxes() else null
                     setBusy(true)
                     cancelBtn.isEnabled = false
                     dialog.setCancelable(false)
                     Thread {
                         val ok = try {
-                            saveChanges(image, rendered, latest)
+                            BoardFiles.save(image, rendered?.let { bitmap ->
+                                { output -> check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) }
+                            }, latest)
                             true
                         } catch (_: Exception) {
                             false
@@ -296,53 +299,6 @@ object BoardAnnotateDialog {
                 }
             }
         }.start()
-    }
-
-    private fun sidecarFile(image: File): File = File("${image.path}.occ.json").also { sidecar ->
-        check(!Files.isSymbolicLink(sidecar.toPath()) && sidecar.canonicalFile == sidecar)
-    }
-
-    private fun loadOcclusions(image: File): List<OcclusionBox> = runCatching {
-        val file = sidecarFile(image)
-        if (file.isFile && file.length() <= MAX_SIDECAR_BYTES) {
-            BoardOcclusionEngine.fromJson(file.readText())
-        } else {
-            emptyList()
-        }
-    }.getOrDefault(emptyList())
-
-    private fun saveChanges(image: File, rendered: Bitmap?, boxes: List<OcclusionBox>) {
-        check(image.isFile && image.canonicalFile == image)
-        val sidecar = sidecarFile(image)
-        val imageTemp = rendered?.let { File.createTempFile("board-", ".jpg", image.parentFile) }
-        try {
-            if (rendered != null && imageTemp != null) {
-                FileOutputStream(imageTemp).use {
-                    check(rendered.compress(Bitmap.CompressFormat.JPEG, 90, it))
-                    it.fd.sync()
-                }
-            }
-            if (boxes.isEmpty()) {
-                check(!sidecar.exists() || sidecar.isFile)
-                Files.deleteIfExists(sidecar.toPath())
-            } else {
-                val bytes = BoardOcclusionEngine.toJson(boxes).toByteArray(Charsets.UTF_8)
-                check(bytes.size <= MAX_SIDECAR_BYTES)
-                val temp = File.createTempFile("board-", ".json", image.parentFile)
-                try {
-                    FileOutputStream(temp).use {
-                        it.write(bytes)
-                        it.fd.sync()
-                    }
-                    Files.move(temp.toPath(), sidecar.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-                } finally {
-                    temp.delete()
-                }
-            }
-            if (imageTemp != null) Files.move(imageTemp.toPath(), image.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-        } finally {
-            imageTemp?.delete()
-        }
     }
 
     private fun decodeSampledBitmap(path: String, maxSide: Int): Bitmap? {

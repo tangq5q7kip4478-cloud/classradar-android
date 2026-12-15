@@ -393,15 +393,8 @@ class AppRepository(context: Context) {
                         try {
                             val file = File(imagePath)
                             val canonical = file.canonicalFile
-                            if (canonical.path.startsWith(rootPrefix)) {
-                                val sidecar = File("${file.path}.occ.json")
-                                val canonicalSidecar = sidecar.canonicalFile
-                                if (canonicalSidecar.path.startsWith(rootPrefix) &&
-                                    canonicalSidecar.parentFile == canonical.parentFile && sidecar.isFile
-                                ) {
-                                    sidecar.delete()
-                                }
-                                if (file.isFile) file.delete()
+                            if (canonical.path.startsWith(rootPrefix) && file == canonical && file.isFile) {
+                                BoardFiles.delete(file)
                             }
                         } catch (_: Exception) {
                         }

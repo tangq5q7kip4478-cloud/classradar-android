@@ -173,7 +173,9 @@ class BoardAnnotateCanvasView @JvmOverloads constructor(
     fun hasBitmapChanges(): Boolean = strokes.isNotEmpty()
 
     // Reveal state is transient; only changed mask geometry needs saving.
-    fun hasChanges(): Boolean = hasBitmapChanges() ||
+    fun hasChanges(): Boolean = hasBitmapChanges() || hasMaskChanges()
+
+    fun hasMaskChanges(): Boolean =
         BoardOcclusionEngine.setAllRevealed(occlusionBoxes, false) != savedBoxes
 
     fun renderAnnotatedBitmap(): Bitmap? {

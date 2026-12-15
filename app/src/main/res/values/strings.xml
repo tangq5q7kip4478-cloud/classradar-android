@@ -6,7 +6,8 @@
     <string name="audio_skip_silence_on">已开启</string>
     <string name="audio_skip_silence_off">已关闭</string>
     <string name="audio_timeline">录音播放进度</string>
-    <string name="board_corner_control">板书裁切角点 %1$d，点按切换角点，方向键移动</string>
+    <string name="board_corner_control">板书裁切角点 %1$d，确认开始微调，方向键可移出画布</string>
+    <string name="board_corner_adjust">正在微调角点 %1$d，方向键移动，确认结束并选择下一角点</string>
     <string name="board_corner_preview">板书裁切预览</string>
     <string name="note_task_done">已完成：%1$s</string>
     <string name="note_task_open">未完成：%1$s</string>

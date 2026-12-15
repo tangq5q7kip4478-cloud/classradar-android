@@ -72,6 +72,8 @@ import com.classradar.app.core.CoreLogic.LiveChapter
 import com.classradar.app.core.CoreLogic.QaMessage
 import com.classradar.app.core.CoreLogic.TranscriptSegment
 import com.classradar.app.core.CoreLogic.VisualAnchor
+import com.classradar.app.core.HandoutLayoutEngine
+import com.classradar.app.core.HandoutLayoutEngine.Extras
 import com.classradar.app.core.NoteFormatter
 import com.classradar.app.core.PdfSlideSyncEngine
 import com.classradar.app.core.SilenceSkipEngine
@@ -88,6 +90,7 @@ import com.classradar.app.ui.BoardAnnotateDialog
 import com.classradar.app.ui.BoardScannerDialog
 import com.classradar.app.ui.DailyReviewDialog
 import com.classradar.app.ui.FocusTimerDialog
+import com.classradar.app.ui.FocusTimerModel
 import com.classradar.app.ui.LiveWaveformView
 import com.classradar.app.ui.MarkdownNoteRenderer
 import com.classradar.app.ui.MindMapView
@@ -140,6 +143,7 @@ class MainActivity : AppCompatActivity() {
     private var boardScanner: BoardScannerDialog? = null
     private var pdfDialog: PdfCoursewareDialog? = null
     private var importingPdf = false
+    private var pendingExtras = Extras()
     private var pendingPdfExportSession: ClassSession? = null
     private var pendingPdfExportSessionId: String? = null
     private var exportingPdfHandout = false
@@ -318,6 +322,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var retentionForecastView: RetentionForecastView
     private lateinit var forecastDetailText: TextView
     private var focusTimerDialog: FocusTimerDialog? = null
+    private val focusModel by lazy { androidx.lifecycle.ViewModelProvider(this)[FocusTimerModel::class.java] }
     private lateinit var studyHeatmapView: StudyHeatmapView
     private lateinit var heatmapDetailText: TextView
     private lateinit var courseMasteryCard: LinearLayout
@@ -439,6 +444,8 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         val requestedId = pendingPdfExportSessionId
+        val extras = pendingExtras
+        pendingExtras = Extras()
         val snapshot = pendingPdfExportSession
         pendingPdfExportSessionId = null
         pendingPdfExportSession = null
@@ -456,7 +463,12 @@ class MainActivity : AppCompatActivity() {
             toast("找不到待导出的课节，请重试")
             return@registerForActivityResult
         }
-        exportPdfHandout(uri, session)
+        if (!HandoutLayoutEngine.hasBody(session, extras)) {
+            updateHandoutButtons()
+            toast("讲义内容已变更，请重新选择导出内容")
+            return@registerForActivityResult
+        }
+        exportPdfHandout(uri, session, extras)
     }
 
     private val createBackupLauncher = registerForActivityResult(
@@ -481,6 +493,10 @@ class MainActivity : AppCompatActivity() {
         repo = AppRepository(this)
         pendingCameraFile = savedInstanceState?.getString("pendingCameraName")?.let { File(cacheDir, it) }
         pendingPdfExportSessionId = savedInstanceState?.getString("pendingPdfExportSessionId")
+        pendingExtras = Extras(
+            savedInstanceState?.getBoolean("pdfIncludeNotes") == true,
+            savedInstanceState?.getBoolean("pdfIncludeTranscript") == true
+        )
         currentConfig = repo.loadConfig()
         applyThemeMode(currentConfig.themeMode)
         setContentView(R.layout.activity_main)
@@ -501,6 +517,7 @@ class MainActivity : AppCompatActivity() {
             switchSubTab("transcript")
         }
         handleIncomingIntent(intent)
+        if (focusModel.countdown != null) startFocusTimer()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -510,6 +527,8 @@ class MainActivity : AppCompatActivity() {
         outState.putString("summaryViewMode", summaryViewMode)
         outState.putString("pendingCameraName", pendingCameraFile?.name)
         outState.putString("pendingPdfExportSessionId", pendingPdfExportSessionId)
+        outState.putBoolean("pdfIncludeNotes", pendingExtras.notes)
+        outState.putBoolean("pdfIncludeTranscript", pendingExtras.transcript)
     }
 
     private fun applyThemeMode(mode: String) {
@@ -533,6 +552,7 @@ class MainActivity : AppCompatActivity() {
         fieldSaveHandler.removeCallbacks(fieldSaveRunnable)
         pdfDialog?.dismiss()
         boardScanner?.dismiss()
+        focusTimerDialog?.setOnDismissListener(null)
         focusTimerDialog?.dismiss()
         focusTimerDialog = null
         releaseAudioPlayer()
@@ -2601,20 +2621,26 @@ class MainActivity : AppCompatActivity() {
         detail.setTextColor(getColor(R.color.home_ink))
         detail.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         clearMindMapDetails(detail)
-        map.onNodeTapped = { title, depth, collapsed ->
+        map.onNodeTapped = { node, depth, collapsed ->
             val session = sessionProvider()
-            val stamp = MIND_TIMESTAMP.find(title)
+            val title = node.fullTitle
+            val linked = node.anchorId != null || node.chapterId != null
+            val stamp = if (linked) null else MIND_TIMESTAMP.find(title)
             val explicitSec = stamp?.let { match ->
                 match.groupValues[1].toIntOrNull()?.let { minutes ->
                     (minutes * 60L + match.groupValues[2].toInt()).takeIf { it <= Int.MAX_VALUE }?.toInt()
                 }
             }
             val plainTitle = title.trim()
-            val namedAnchor = if (depth == 0) null else session.anchors.firstOrNull {
+            val namedAnchor = if (linked) {
+                session.anchors.firstOrNull { it.id == node.anchorId }
+            } else if (depth == 0) null else session.anchors.firstOrNull {
                 val label = NoteFormatter.stripMarkdown(it.caption.ifBlank { CoreLogic.anchorKindLabel(it.kind) })
                 plainTitle == label || plainTitle == "[${it.timeLabel}] $label"
             }
-            val chapter = if (depth != 0 && namedAnchor == null) {
+            val chapter = if (linked) {
+                session.chapters.firstOrNull { it.id == node.chapterId }
+            } else if (depth != 0 && namedAnchor == null) {
                 session.chapters.firstOrNull {
                     plainTitle == NoteFormatter.stripMarkdown(it.title) || plainTitle == "[${it.timeRangeLabel}] ${it.title}"
                 } ?: if (explicitSec != null) session.chapters.firstOrNull { it.startSec == explicitSec } else null
@@ -3772,14 +3798,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun startFocusTimer() {
         if (focusTimerDialog?.isShowing == true) return
-        val dialog = FocusTimerDialog(this) { minutes ->
+        val countdown = focusModel.countdown ?: StudyForecastEngine.FocusCountdown().also { focusModel.countdown = it }
+        val dialog = FocusTimerDialog(this, countdown) { minutes ->
             repo.recordReviewEvent(LocalDate.now().toEpochDay(), 1)
             renderArchiveDashboard(repo.listSessions())
             toast("专注复习 $minutes 分钟 · 已计入今日复习")
         }
         focusTimerDialog = dialog
         dialog.setOnDismissListener {
-            if (focusTimerDialog === dialog) focusTimerDialog = null
+            if (focusTimerDialog === dialog) {
+                focusTimerDialog = null
+                focusModel.countdown = null
+            }
         }
         dialog.show()
     }
@@ -3935,7 +3965,42 @@ class MainActivity : AppCompatActivity() {
             toast("当前课节无法导出，请重新打开后重试")
             return
         }
+        val hasBody = HandoutLayoutEngine.hasBody(session)
+        val options = mutableListOf<String>()
+        val notesIndex = if (session.extraNotes.isNotBlank()) {
+            options.add("个人笔记")
+            options.lastIndex
+        } else -1
+        val transcriptIndex = if (session.segments.any { it.text.isNotBlank() }) {
+            options.add("完整课堂字幕")
+            options.lastIndex
+        } else -1
+        if (options.isEmpty()) {
+            if (hasBody) launchHandoutPicker(session, Extras()) else toast("暂无可导出的讲义正文")
+            return
+        }
+        val checked = BooleanArray(options.size)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (hasBody) "讲义附加内容（可不选）" else "请选择讲义正文（至少一项）")
+            .setMultiChoiceItems(options.toTypedArray(), checked) { d, index, selected ->
+                checked[index] = selected
+                (d as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = hasBody || checked.any { it }
+            }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("继续导出") { _, _ ->
+                val extras = Extras(
+                    notes = checked.getOrNull(notesIndex) == true,
+                    transcript = checked.getOrNull(transcriptIndex) == true
+                )
+                launchHandoutPicker(session, extras)
+            }.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = hasBody
+    }
+
+    private fun launchHandoutPicker(session: ClassSession, extras: Extras) {
+        if (pendingPdfExportSessionId != null || exportingPdfHandout) return
         val audioName = CoreLogic.buildSafeAudioFileName(session.courseTitle, session.id)
+        pendingExtras = extras
         pendingPdfExportSession = session
         pendingPdfExportSessionId = session.id
         updateHandoutButtons()
@@ -3949,14 +4014,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun exportPdfHandout(uri: Uri, session: ClassSession) {
+    private fun exportPdfHandout(uri: Uri, session: ClassSession, extras: Extras) {
         exportingPdfHandout = true
         updateHandoutButtons()
         lifecycleScope.launch {
             try {
                 val pages = withContext(Dispatchers.IO) {
                     val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("无法打开目标文件")
-                    output.use { StudySheetPdfExporter.exportSessionPdf(this@MainActivity, session, it) }
+                    output.use { StudySheetPdfExporter.exportSessionPdf(this@MainActivity, session, it, extras) }
                 }
                 toast("已导出 PDF 讲义 · $pages 页")
             } catch (e: CancellationException) {

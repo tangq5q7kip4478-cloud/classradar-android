@@ -27,9 +27,13 @@ object StudySheetPdfExporter {
     private const val RIGHT = WIDTH - LEFT
     private const val LINE_HEIGHT = 16f
 
-    suspend fun exportSessionPdf(context: Context, session: ClassSession, output: OutputStream): Int =
+    suspend fun exportSessionPdf(
+        context: Context, session: ClassSession, output: OutputStream,
+        extras: HandoutLayoutEngine.Extras = HandoutLayoutEngine.Extras()
+    ): Int =
         withContext(Dispatchers.IO) {
-            val pages = HandoutLayoutEngine.paginate(session)
+            require(HandoutLayoutEngine.hasBody(session, extras))
+            val pages = HandoutLayoutEngine.paginate(session, extras = extras)
             val renderer = PageRenderer(UiStyle.isBraun(context), File(context.filesDir, "captures").canonicalFile)
             val pdf = PdfDocument()
             try {

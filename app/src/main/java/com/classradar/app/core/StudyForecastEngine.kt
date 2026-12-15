@@ -37,7 +37,12 @@ object StudyForecastEngine {
                 val due = if (offset == 0) next == 0L || next <= day else next != 0L && next == day
                 if (due) {
                     dueCount++
-                    if (retention < 0.50 || (next != 0L && next < day)) urgentCount++
+                    // At a normal SM-2 due date retention is always exp(-1).
+                    // An unsuccessful review resets repetitions, a successful one increments it.
+                    val overdue = next != 0L && next < day
+                    val needsRelearning = card.lastReviewedEpochDay > 0L && card.repetitions == 0
+                    val newCard = card.lastReviewedEpochDay == 0L && !card.mastered
+                    if (overdue || needsRelearning || newCard) urgentCount++
                 }
             }
             DayForecast(
@@ -57,6 +62,45 @@ object StudyForecastEngine {
         val running: Boolean,
         val completed: Boolean
     )
+
+    // Retain the monotonic deadline across configuration changes, never a dialog or Context.
+    class FocusCountdown(minutes: Int = 25) {
+        var state = createTimer(minutes)
+            private set
+        var remainingMs = state.totalSec * 1000L
+            private set
+        private var deadlineMs = 0L
+        val nextTickMs get() = deadlineMs - (state.remainingSec - 1) * 1000L
+
+        fun reset(minutes: Int) {
+            state = createTimer(minutes)
+            remainingMs = state.totalSec * 1000L
+        }
+
+        // A non-null return is the single completion event, including after reattachment.
+        fun sync(nowMs: Long): Int? {
+            if (!state.running) return null
+            remainingMs = (deadlineMs - nowMs).coerceAtLeast(0L)
+            val secondsLeft = ((remainingMs + 999) / 1000).toInt()
+            state = tickTimer(state, state.remainingSec - secondsLeft)
+            return if (state.completed) state.totalSec / 60 else null
+        }
+
+        fun toggle(nowMs: Long): Int? {
+            sync(nowMs)?.let { return it }
+            state = toggleTimer(state)
+            if (state.running) deadlineMs = nowMs + remainingMs
+            return null
+        }
+
+        fun finish(nowMs: Long): Int? {
+            sync(nowMs)?.let { return it }
+            if (state.completed) return null
+            val elapsed = state.totalSec * 1000L - remainingMs
+            state = state.copy(running = false, completed = true)
+            return ((elapsed + 59_999) / 60_000).toInt().coerceAtLeast(1)
+        }
+    }
 
     fun createTimer(minutes: Int): FocusTimerState {
         val seconds = minutes.coerceIn(1, 120) * 60

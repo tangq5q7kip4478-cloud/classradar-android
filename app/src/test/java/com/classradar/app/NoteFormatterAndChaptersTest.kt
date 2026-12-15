@@ -126,4 +126,14 @@ class NoteFormatterAndChaptersTest {
         assertEquals(32036, ByteBuffer.wrap(header, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int)
         assertEquals(32000, ByteBuffer.wrap(header, 40, 4).order(ByteOrder.LITTLE_ENDIAN).int)
     }
+    @Test fun duplicateTimeAndCaptionPreserveEachPdfPageAndSourceId() {
+        val anchors = listOf(1, 2, 2).mapIndexed { i, page ->
+            CoreLogic.VisualAnchor("a$i", 0, "00:00", "pdf_page", caption = "内容", pageNum = page)
+        }
+        val nodes = NoteFormatter.buildMindMap(ClassSession("s", "", "", "", anchors = anchors)).children
+        assertEquals(anchors.map { it.id }, nodes.map { it.anchorId })
+        assertTrue(nodes[0].title.contains("P.1"))
+        assertTrue(nodes[1].title.contains("P.2"))
+        assertTrue(nodes[1] != nodes[2])
+    }
 }

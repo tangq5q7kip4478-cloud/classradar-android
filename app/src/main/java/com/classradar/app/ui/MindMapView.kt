@@ -35,7 +35,7 @@ class MindMapView @JvmOverloads constructor(
         val canCollapse: Boolean get() = depth == 1 && node.children.isNotEmpty()
     }
 
-    var onNodeTapped: ((title: String, depth: Int, collapsed: Boolean?) -> Unit)? = null
+    var onNodeTapped: ((node: MindNode, depth: Int, collapsed: Boolean?) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
     private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -291,7 +291,7 @@ class MindMapView @JvmOverloads constructor(
             branch in collapsedBranches
         } else null
         invalidate()
-        onNodeTapped?.invoke(node.node.fullTitle, node.depth, collapsed)
+        onNodeTapped?.invoke(node.node, node.depth, collapsed)
         return true
     }
 

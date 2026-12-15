@@ -134,4 +134,19 @@ class HandoutLayoutEngineTest {
     }
 
     private fun anchor() = VisualAnchor("anchor", 62, "01:02", "pdf_page", "/captures/slide.jpg", "语法示例", "自顶向下", 4)
+    @Test fun notesAndTranscriptRequireIndependentConsentAndSupplyMissingBody() {
+        val session = empty.copy(
+            extraNotes = "私有笔记",
+            segments = listOf(com.classradar.app.core.CoreLogic.TranscriptSegment("s", 10, "00:10", "字幕内容"))
+        )
+        for (notes in listOf(true, false)) for (transcript in listOf(true, false)) {
+            val extras = HandoutLayoutEngine.Extras(notes, transcript)
+            assertEquals(notes || transcript, HandoutLayoutEngine.hasBody(session, extras))
+            val lines = HandoutLayoutEngine.paginate(session, extras = extras).flatMap { it.blocks }.flatMap { it.lines }
+            assertEquals(notes, "私有笔记" in lines)
+            assertEquals(transcript, "[00:10] 字幕内容" in lines)
+        }
+        assertFalse(HandoutLayoutEngine.hasBody(empty.copy(summary = "---")))
+        assertTrue(HandoutLayoutEngine.hasBody(empty.copy(summary = "纪要")))
+    }
 }

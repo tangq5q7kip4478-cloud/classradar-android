@@ -49,20 +49,23 @@ object BoardOcclusionEngine {
         }
     }.toString()
 
-    fun fromJson(raw: String): List<OcclusionBox> {
+    fun fromJson(raw: String): List<OcclusionBox> = parse(raw, strict = false).orEmpty()
+
+    // Saved geometry must be read completely before it can be edited or overwritten.
+    internal fun parse(raw: String, strict: Boolean = true): List<OcclusionBox>? {
         val array = try {
             val tokens = JSONTokener(raw.trim())
-            val value = tokens.nextValue() as? JSONArray ?: return emptyList()
-            if (tokens.more()) return emptyList()
+            val value = tokens.nextValue() as? JSONArray ?: return null
+            if (tokens.more()) return null
             value
         } catch (_: JSONException) {
-            return emptyList()
+            return null
         } catch (_: StackOverflowError) {
             // The platform parser can recurse on deeply nested input.
-            return emptyList()
+            return null
         }
         val ids = HashSet<String>()
-        return buildList {
+        val boxes = buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
                 val id = item.opt("id") as? String ?: continue
@@ -78,6 +81,7 @@ object BoardOcclusionEngine {
                 if (ids.add(id)) add(box)
             }
         }
+        return boxes.takeIf { !strict || it.size == array.length() }
     }
 
     private fun validatedBox(

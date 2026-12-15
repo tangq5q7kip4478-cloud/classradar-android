@@ -6,7 +6,7 @@ object SilenceSkipEngine {
     fun detectSpansFromRmsBlocks(
         blockRms: IntArray,
         blockDurationMs: Int = 200,
-        silenceThresholdRms: Int = 420,
+        silenceThresholdRms: Int = AudioRhythmEngine.silenceRmsExclusive,
         minSilenceMs: Int = 1800,
         marginMs: Int = 250
     ): List<SilenceSpan> {

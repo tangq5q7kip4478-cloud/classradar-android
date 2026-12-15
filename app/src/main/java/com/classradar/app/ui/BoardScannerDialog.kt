@@ -263,6 +263,7 @@ private class BoardPerspectiveView(context: Context) : View(context) {
     private var editable = true
     private var active = -1
     private var selectedCorner = 0
+    private var adjusting = false
     private var tappedCorner: Int? = null
     private var movedCorner = false
     private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
@@ -281,7 +282,7 @@ private class BoardPerspectiveView(context: Context) : View(context) {
 
     private fun updateCornerDescription() {
         contentDescription = if (editable) {
-            context.getString(R.string.board_corner_control, selectedCorner + 1)
+            context.getString(if (adjusting) R.string.board_corner_adjust else R.string.board_corner_control, selectedCorner + 1)
         } else {
             context.getString(R.string.board_corner_preview)
         }
@@ -291,6 +292,7 @@ private class BoardPerspectiveView(context: Context) : View(context) {
         bitmap = image
         quad = selection
         this.editable = editable
+        adjusting = false
         isClickable = editable
         active = -1
         updateCornerDescription()
@@ -338,6 +340,7 @@ private class BoardPerspectiveView(context: Context) : View(context) {
             canvas.drawCircle(x(p), y(p), 3f * density, paint)
         }
         if (active >= 0) drawLoupe(canvas, image, points[active])
+        else if (adjusting) drawLoupe(canvas, image, points[selectedCorner])
     }
 
     private fun drawLoupe(canvas: Canvas, image: Bitmap, p: Point2D) {
@@ -367,14 +370,28 @@ private class BoardPerspectiveView(context: Context) : View(context) {
     override fun performClick(): Boolean {
         if (!isEnabled || !editable) return super.performClick()
         super.performClick()
-        selectedCorner = tappedCorner ?: ((selectedCorner + 1) % 4)
+        if (tappedCorner != null) {
+            adjusting = false
+        } else {
+            if (adjusting) selectedCorner = (selectedCorner + 1) % 4
+            adjusting = !adjusting
+        }
         updateCornerDescription()
         invalidate()
         return true
     }
 
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus && adjusting) {
+            adjusting = false
+            updateCornerDescription()
+        }
+        invalidate()
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (!isEnabled || !editable) return super.onKeyDown(keyCode, event)
+        if (!isEnabled || !editable || !adjusting) return super.onKeyDown(keyCode, event)
         val p = quad.corners()[selectedCorner]
         val step = 0.015f
         val target = when (keyCode) {
@@ -397,6 +414,7 @@ private class BoardPerspectiveView(context: Context) : View(context) {
                 fun distance(p: Point2D) = hypot(event.x - x(p), event.y - y(p))
                 val index = points.indices.minBy { distance(points[it]) }
                 if (distance(points[index]) > 44f * density) return false
+                adjusting = false
                 active = index
                 selectedCorner = index
                 movedCorner = false

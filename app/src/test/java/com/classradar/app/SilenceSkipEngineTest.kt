@@ -10,7 +10,7 @@ import org.junit.Test
 
 class SilenceSkipEngineTest {
     @Test fun mergesConsecutiveBlocksAndKeepsBothMargins() {
-        val blocks = intArrayOf(800, 800) + IntArray(9) { 419 } + intArrayOf(800)
+        val blocks = intArrayOf(800, 800) + IntArray(9) { 81 } + intArrayOf(800)
         assertEquals(listOf(SilenceSpan(650, 1950)), Skip.detectSpansFromRmsBlocks(blocks))
     }
 
@@ -19,7 +19,7 @@ class SilenceSkipEngineTest {
     }
 
     @Test fun thresholdBlockSeparatesSilentRuns() {
-        val blocks = IntArray(9) + intArrayOf(420) + IntArray(9)
+        val blocks = IntArray(9) + intArrayOf(82) + IntArray(9)
         assertEquals(
             listOf(SilenceSpan(250, 1550), SilenceSpan(2250, 3550)),
             Skip.detectSpansFromRmsBlocks(blocks)
@@ -101,5 +101,15 @@ class SilenceSkipEngineTest {
     @Test fun invalidBlockDurationsAreRejected() {
         assertTrue(Skip.detectSpansFromRmsBlocks(IntArray(10), blockDurationMs = 0).isEmpty())
         assertTrue(Skip.detectSpansFromRmsBlocks(IntArray(10), blockDurationMs = -200).isEmpty())
+    }
+    @Test fun liveSpeechAndQuietSpeechAreProtectedDuringReplay() {
+        val engine = com.classradar.app.core.AudioRhythmEngine()
+        val pcm = ShortArray(3200) { (500 * kotlin.math.sin(2 * Math.PI * 220 * it / 16000)).toInt().toShort() }
+        val rms = kotlin.math.sqrt(pcm.map { it * it }.average()).toInt()
+        assertEquals("平稳讲解", engine.analyzePcm16(pcm, pcm.size, 0).stateLabel)
+        for (level in listOf(82, 83, 185, rms, 419)) {
+            assertTrue(Skip.detectSpansFromRmsBlocks(IntArray(10) { level }).isEmpty())
+        }
+        assertTrue(Skip.detectSpansFromRmsBlocks(IntArray(8) + intArrayOf(rms) + IntArray(8)).isEmpty())
     }
 }
